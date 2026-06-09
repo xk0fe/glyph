@@ -73,6 +73,26 @@ final class MLXService {
         return cleanGeneratedTitle(rawTitle)
     }
 
+    func answerQuestion(question: String, context: String, settings: AppSettings) async throws -> String {
+        let script = try scriptURL(named: "ask.py")
+        let arguments = [
+            settings.pythonExecutable,
+            script.path,
+            "--model", settings.llmModel,
+            "--max-tokens", "700"
+        ]
+
+        let payload: [String: String] = [
+            "question": question,
+            "context": context
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        let input = String(data: data, encoding: .utf8) ?? "{}"
+
+        return try await runEnv(arguments: arguments, standardInput: input)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     func scriptURL(named name: String) throws -> URL {
         let fileManager = FileManager.default
         var candidates: [URL] = []

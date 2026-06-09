@@ -13,6 +13,7 @@ final class MeetingStore: ObservableObject {
     @Published var liveCaptionLines: [LiveCaptionLine] = []
     @Published var audioActivityLevel: Double = 0
     @Published private(set) var summarizingSessionID: MeetingSession.ID?
+    @Published private(set) var askingSessionID: MeetingSession.ID?
 
     private let audioRecorder = AudioRecorder()
     private let mlxService = MLXService()
@@ -452,6 +453,111 @@ final class MeetingStore: ObservableObject {
                 status = .failed(error.localizedDescription)
             }
         }
+    }
+
+    func askQuestion(sessionID: MeetingSession.ID, question rawQuestion: String, scope: MeetingChatScope) {
+        let question = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return }
+        guard sessions.contains(where: { $0.id == sessionID }) else {
+            status = .failed(LocalScribeError.noActiveSession.localizedDescription)
+            return
+        }
+
+        let context = chatContext(for: sessionID, scope: scope)
+        guard !context.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            status = .failed("There is no transcript, notes, or summary to ask about yet.")
+            return
+        }
+
+        updateSession(id: sessionID) {
+            $0.chatMessages.append(
+                MeetingChatMessage(role: .user, text: question, scope: scope)
+            )
+        }
+
+        askingSessionID = sessionID
+        Task {
+            do {
+                let answer = try await mlxService.answerQuestion(
+                    question: question,
+                    context: context,
+                    settings: settings
+                )
+                updateSession(id: sessionID) {
+                    $0.chatMessages.append(
+                        MeetingChatMessage(
+                            role: .assistant,
+                            text: answer.isEmpty ? "Nothing relevant was captured in the recordings." : answer,
+                            scope: scope
+                        )
+                    )
+                }
+                if askingSessionID == sessionID {
+                    askingSessionID = nil
+                }
+            } catch {
+                updateSession(id: sessionID) {
+                    $0.chatMessages.append(
+                        MeetingChatMessage(
+                            role: .assistant,
+                            text: "I could not answer that: \(error.localizedDescription)",
+                            scope: scope
+                        )
+                    )
+                }
+                if askingSessionID == sessionID {
+                    askingSessionID = nil
+                }
+            }
+        }
+    }
+
+    private func chatContext(for sessionID: MeetingSession.ID, scope: MeetingChatScope) -> String {
+        let sourceSessions: [MeetingSession]
+        switch scope {
+        case .current:
+            sourceSessions = sessions.filter { $0.id == sessionID }
+        case .all:
+            sourceSessions = sessions
+        }
+
+        var remainingBudget = 34_000
+        var sections: [String] = []
+
+        for session in sourceSessions {
+            guard remainingBudget > 0 else { break }
+            let section = recordingContextSection(for: session, budget: min(remainingBudget, scope == .current ? 34_000 : 7_000))
+            guard !section.isEmpty else { continue }
+            sections.append(section)
+            remainingBudget -= section.count
+        }
+
+        return sections.joined(separator: "\n\n---\n\n")
+    }
+
+    private func recordingContextSection(for session: MeetingSession, budget: Int) -> String {
+        var parts: [String] = [
+            "Title: \(session.title)",
+            "Date: \(session.createdAt.formatted(date: .abbreviated, time: .shortened))"
+        ]
+
+        let summary = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !summary.isEmpty {
+            parts.append("Generated notes:\n\(summary)")
+        }
+
+        let userNotes = session.userNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !userNotes.isEmpty {
+            parts.append("User notes:\n\(userNotes)")
+        }
+
+        let transcript = session.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !transcript.isEmpty {
+            parts.append("Transcript:\n\(transcript)")
+        }
+
+        guard parts.count > 2 else { return "" }
+        return String(parts.joined(separator: "\n\n").prefix(budget))
     }
 
     func revealRecordingInFinder() {

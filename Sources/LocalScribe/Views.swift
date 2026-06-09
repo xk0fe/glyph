@@ -345,6 +345,11 @@ struct CallDocumentView: View {
                     Divider()
                         .padding(.vertical, 30)
 
+                    AskGlyphSection(session: session)
+
+                    Divider()
+                        .padding(.vertical, 30)
+
                     CollapsibleDocumentSection(
                         title: "Personal Notes",
                         isExpanded: $showPersonalNotes
@@ -613,6 +618,186 @@ struct AISummaryFallbackText: View {
             .lineSpacing(5)
             .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct AskGlyphSection: View {
+    @EnvironmentObject private var store: MeetingStore
+    let session: MeetingSession
+    @State private var question = ""
+    @State private var scope: MeetingChatScope = .current
+
+    private var currentSession: MeetingSession {
+        store.sessions.first(where: { $0.id == session.id }) ?? session
+    }
+
+    private var isAsking: Bool {
+        store.askingSessionID == session.id
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Text("Ask Glyph")
+                    .font(GlyphTypography.sectionHeader)
+
+                Spacer()
+
+                Picker("Scope", selection: $scope) {
+                    ForEach(MeetingChatScope.allCases, id: \.self) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 260)
+                .disabled(isAsking)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                if currentSession.chatMessages.isEmpty {
+                    AskGlyphEmptyState()
+                } else {
+                    ForEach(currentSession.chatMessages) { message in
+                        AskGlyphMessageBubble(message: message)
+                    }
+                }
+
+                if isAsking {
+                    AskGlyphThinkingBubble()
+                }
+            }
+
+            HStack(spacing: 10) {
+                TextField(scope == .current ? "Ask about this recording..." : "Ask across all recordings...", text: $question)
+                    .textFieldStyle(.plain)
+                    .font(GlyphTypography.liveCaption)
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(Color(nsColor: .textBackgroundColor).opacity(0.68))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.secondary.opacity(0.16))
+                    }
+                    .onSubmit(send)
+                    .disabled(isAsking)
+
+                Button {
+                    send()
+                } label: {
+                    if isAsking {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up")
+                    }
+                }
+                .frame(width: 38, height: 38)
+                .buttonStyle(.borderedProminent)
+                .tint(GlyphStyle.accent)
+                .disabled(isAsking || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+    }
+
+    private func send() {
+        let trimmed = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isAsking else { return }
+        question = ""
+        store.askQuestion(sessionID: session.id, question: trimmed, scope: scope)
+    }
+}
+
+struct AskGlyphEmptyState: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "text.bubble")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(GlyphStyle.accent)
+                .frame(width: 30, height: 30)
+                .background(GlyphStyle.accent.opacity(0.10))
+                .clipShape(Circle())
+
+            Text("Ask a question about transcripts, notes, summaries, decisions, or follow-ups.")
+                .font(GlyphTypography.liveCaption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+struct AskGlyphMessageBubble: View {
+    let message: MeetingChatMessage
+
+    private var isUser: Bool {
+        message.role == .user
+    }
+
+    var body: some View {
+        HStack(alignment: .top) {
+            if isUser { Spacer(minLength: 80) }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(message.text)
+                    .font(GlyphTypography.liveCaption)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+
+                Text(scopeLabel)
+                    .font(GlyphTypography.metadata)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(isUser ? GlyphStyle.accent.opacity(0.12) : Color(nsColor: .controlBackgroundColor).opacity(0.72))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(isUser ? GlyphStyle.accent.opacity(0.22) : Color.secondary.opacity(0.14))
+            }
+            .frame(maxWidth: 560, alignment: isUser ? .trailing : .leading)
+
+            if !isUser { Spacer(minLength: 80) }
+        }
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    private var scopeLabel: String {
+        switch message.role {
+        case .user:
+            return message.scope.title
+        case .assistant:
+            return "Glyph"
+        }
+    }
+}
+
+struct AskGlyphThinkingBubble: View {
+    @State private var pulse = false
+
+    var body: some View {
+        HStack {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(GlyphStyle.accent.opacity(pulse ? 0.78 : 0.24))
+                        .frame(width: 6, height: 6)
+                        .animation(
+                            .easeInOut(duration: 0.55)
+                                .repeatForever(autoreverses: true)
+                                .delay(Double(index) * 0.12),
+                            value: pulse
+                        )
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.72))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+            Spacer(minLength: 80)
+        }
+        .onAppear { pulse = true }
     }
 }
 

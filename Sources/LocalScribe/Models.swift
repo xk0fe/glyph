@@ -11,6 +11,7 @@ struct MeetingSession: Identifiable, Codable, Equatable {
     var lastPromptID: String?
     var audioPath: String?
     var titleEditedByUser: Bool
+    var chatMessages: [MeetingChatMessage]
 
     init(
         id: UUID = UUID(),
@@ -22,7 +23,8 @@ struct MeetingSession: Identifiable, Codable, Equatable {
         notes: String = "",
         lastPromptID: String? = nil,
         audioPath: String? = nil,
-        titleEditedByUser: Bool = false
+        titleEditedByUser: Bool = false,
+        chatMessages: [MeetingChatMessage] = []
     ) {
         self.id = id
         self.title = title
@@ -34,6 +36,7 @@ struct MeetingSession: Identifiable, Codable, Equatable {
         self.lastPromptID = lastPromptID
         self.audioPath = audioPath
         self.titleEditedByUser = titleEditedByUser
+        self.chatMessages = chatMessages
     }
 
     enum CodingKeys: String, CodingKey {
@@ -47,6 +50,7 @@ struct MeetingSession: Identifiable, Codable, Equatable {
         case lastPromptID
         case audioPath
         case titleEditedByUser
+        case chatMessages
     }
 
     init(from decoder: Decoder) throws {
@@ -62,6 +66,7 @@ struct MeetingSession: Identifiable, Codable, Equatable {
         audioPath = try container.decodeIfPresent(String.self, forKey: .audioPath)
         titleEditedByUser = try container.decodeIfPresent(Bool.self, forKey: .titleEditedByUser)
             ?? MeetingSession.looksUserEditedTitle(title)
+        chatMessages = try container.decodeIfPresent([MeetingChatMessage].self, forKey: .chatMessages) ?? []
     }
 
     private static func looksUserEditedTitle(_ title: String) -> Bool {
@@ -71,6 +76,47 @@ struct MeetingSession: Identifiable, Codable, Equatable {
         if trimmed.hasPrefix("Meeting ") { return false }
         if trimmed.hasPrefix("Recording ") { return false }
         return true
+    }
+}
+
+struct MeetingChatMessage: Identifiable, Codable, Equatable {
+    enum Role: String, Codable {
+        case user
+        case assistant
+    }
+
+    var id: UUID
+    var role: Role
+    var text: String
+    var createdAt: Date
+    var scope: MeetingChatScope
+
+    init(
+        id: UUID = UUID(),
+        role: Role,
+        text: String,
+        createdAt: Date = Date(),
+        scope: MeetingChatScope
+    ) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.createdAt = createdAt
+        self.scope = scope
+    }
+}
+
+enum MeetingChatScope: String, CaseIterable, Codable, Equatable {
+    case current
+    case all
+
+    var title: String {
+        switch self {
+        case .current:
+            return "Current recording"
+        case .all:
+            return "All recordings"
+        }
     }
 }
 
