@@ -124,9 +124,68 @@ private struct ActiveRecording {
     let systemAudioURL: URL
 }
 
-private final class MicrophoneLiveChunkRecorder {
-    private static let liveChunkDuration: TimeInterval = 8
+private struct SpeechChunker {
+    private let sampleRate: Double
+    private let startThreshold: Double
+    private let endThreshold: Double
+    private let minimumSpeechDuration: TimeInterval
+    private let trailingSilenceDuration: TimeInterval
+    private let maximumChunkDuration: TimeInterval
 
+    private var framesInChunk: AVAudioFramePosition = 0
+    private var voicedFramesInChunk: AVAudioFramePosition = 0
+    private var trailingSilentFrames: AVAudioFramePosition = 0
+
+    init(
+        sampleRate: Double,
+        startThreshold: Double = 0.10,
+        endThreshold: Double = 0.06,
+        minimumSpeechDuration: TimeInterval = 0.28,
+        trailingSilenceDuration: TimeInterval = 0.85,
+        maximumChunkDuration: TimeInterval = 12
+    ) {
+        self.sampleRate = sampleRate
+        self.startThreshold = startThreshold
+        self.endThreshold = endThreshold
+        self.minimumSpeechDuration = minimumSpeechDuration
+        self.trailingSilenceDuration = trailingSilenceDuration
+        self.maximumChunkDuration = maximumChunkDuration
+    }
+
+    var shouldEmitCurrentChunk: Bool {
+        voicedFramesInChunk >= frames(for: minimumSpeechDuration)
+    }
+
+    func shouldStart(level: Double) -> Bool {
+        level >= startThreshold
+    }
+
+    mutating func recordBuffer(level: Double, frameLength: AVAudioFramePosition) -> Bool {
+        framesInChunk += frameLength
+
+        if level >= endThreshold {
+            voicedFramesInChunk += frameLength
+            trailingSilentFrames = 0
+        } else {
+            trailingSilentFrames += frameLength
+        }
+
+        return framesInChunk >= frames(for: maximumChunkDuration)
+            || (shouldEmitCurrentChunk && trailingSilentFrames >= frames(for: trailingSilenceDuration))
+    }
+
+    mutating func reset() {
+        framesInChunk = 0
+        voicedFramesInChunk = 0
+        trailingSilentFrames = 0
+    }
+
+    private func frames(for duration: TimeInterval) -> AVAudioFramePosition {
+        AVAudioFramePosition(sampleRate * duration)
+    }
+}
+
+private final class MicrophoneLiveChunkRecorder {
     private let liveChunksDirectory: URL
     private let onLiveCaptionChunk: @Sendable (LiveCaptionAudioChunk) -> Void
     private let onAudioLevel: @Sendable (Double) -> Void
@@ -134,8 +193,7 @@ private final class MicrophoneLiveChunkRecorder {
     private var audioFormat: AVAudioFormat?
     private var currentChunk: LiveChunkState?
     private var currentChunkFile: AVAudioFile?
-    private var framesInCurrentChunk: AVAudioFramePosition = 0
-    private var framesPerChunk: AVAudioFramePosition = 0
+    private var speechChunker: SpeechChunker?
     private var chunkIndex = 0
     private var lastLevelUpdate = Date.distantPast
 
@@ -157,7 +215,7 @@ private final class MicrophoneLiveChunkRecorder {
         }
 
         audioFormat = format
-        framesPerChunk = AVAudioFramePosition(format.sampleRate * Self.liveChunkDuration)
+        speechChunker = SpeechChunker(sampleRate: format.sampleRate)
 
         inputNode.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             self?.append(buffer)
@@ -173,14 +231,17 @@ private final class MicrophoneLiveChunkRecorder {
         finishCurrentChunk()
         currentChunkFile = nil
         currentChunk = nil
+        speechChunker?.reset()
     }
 
     private func append(_ buffer: AVAudioPCMBuffer) {
         do {
             guard let audioFormat else { return }
+            let level = buffer.normalizedAudioLevel
             publishAudioLevel(from: buffer)
 
             if currentChunk == nil {
+                guard speechChunker?.shouldStart(level: level) == true else { return }
                 let chunk = makeChunk()
                 currentChunk = chunk
                 currentChunkFile = try AVAudioFile(
@@ -189,13 +250,12 @@ private final class MicrophoneLiveChunkRecorder {
                     commonFormat: audioFormat.commonFormat,
                     interleaved: audioFormat.isInterleaved
                 )
-                framesInCurrentChunk = 0
+                speechChunker?.reset()
             }
 
             try currentChunkFile?.write(from: buffer)
-            framesInCurrentChunk += AVAudioFramePosition(buffer.frameLength)
 
-            if framesInCurrentChunk >= framesPerChunk {
+            if speechChunker?.recordBuffer(level: level, frameLength: AVAudioFramePosition(buffer.frameLength)) == true {
                 finishCurrentChunk()
             }
         } catch {
@@ -227,12 +287,13 @@ private final class MicrophoneLiveChunkRecorder {
         currentChunk = nil
         currentChunkFile = nil
 
-        guard framesInCurrentChunk > 0 else {
+        guard speechChunker?.shouldEmitCurrentChunk == true else {
             chunk.cleanup()
+            speechChunker?.reset()
             return
         }
 
-        framesInCurrentChunk = 0
+        speechChunker?.reset()
         onLiveCaptionChunk(
             LiveCaptionAudioChunk(
                 index: chunk.index,
@@ -246,8 +307,6 @@ private final class MicrophoneLiveChunkRecorder {
 }
 
 private final class SystemAudioRecorder: @unchecked Sendable {
-    private static let liveChunkDuration: TimeInterval = 8
-
     private let outputURL: URL
     private let liveChunksDirectory: URL
     private let onLiveCaptionChunk: @Sendable (LiveCaptionAudioChunk) -> Void
@@ -261,8 +320,7 @@ private final class SystemAudioRecorder: @unchecked Sendable {
     private var didCaptureAudio = false
     private var currentChunk: LiveChunkState?
     private var currentChunkFile: AVAudioFile?
-    private var framesInCurrentChunk: AVAudioFramePosition = 0
-    private var framesPerChunk: AVAudioFramePosition = 0
+    private var speechChunker: SpeechChunker?
     private var chunkIndex = 0
     private var lastLevelUpdate = Date.distantPast
 
@@ -363,7 +421,7 @@ private final class SystemAudioRecorder: @unchecked Sendable {
             interleaved: format.isInterleaved
         )
         audioFormat = format
-        framesPerChunk = AVAudioFramePosition(format.sampleRate * Self.liveChunkDuration)
+        speechChunker = SpeechChunker(sampleRate: format.sampleRate)
 
         aggregateDeviceID = .unknown
         status = AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggregateDeviceID)
@@ -421,7 +479,8 @@ private final class SystemAudioRecorder: @unchecked Sendable {
         currentChunkFile = nil
         audioFormat = nil
         currentChunk = nil
-        framesInCurrentChunk = 0
+        speechChunker?.reset()
+        speechChunker = nil
     }
 
     private func handleAudio(_ inputData: UnsafePointer<AudioBufferList>) {
@@ -437,24 +496,26 @@ private final class SystemAudioRecorder: @unchecked Sendable {
         do {
             try fullRecordingFile?.write(from: buffer)
             didCaptureAudio = true
-            publishAudioLevel(from: buffer)
-            try appendLiveChunkBuffer(buffer)
+            let level = buffer.normalizedAudioLevel
+            publishAudioLevel(level: level)
+            try appendLiveChunkBuffer(buffer, level: level)
         } catch {
             // The audio callback cannot surface errors synchronously. Stop will clean up partial output.
         }
     }
 
-    private func publishAudioLevel(from buffer: AVAudioPCMBuffer) {
+    private func publishAudioLevel(level: Double) {
         let now = Date()
         guard now.timeIntervalSince(lastLevelUpdate) >= 0.06 else { return }
         lastLevelUpdate = now
-        onAudioLevel(buffer.normalizedAudioLevel)
+        onAudioLevel(level)
     }
 
-    private func appendLiveChunkBuffer(_ buffer: AVAudioPCMBuffer) throws {
+    private func appendLiveChunkBuffer(_ buffer: AVAudioPCMBuffer, level: Double) throws {
         guard let audioFormat else { return }
 
         if currentChunk == nil {
+            guard speechChunker?.shouldStart(level: level) == true else { return }
             let chunk = makeChunk()
             currentChunk = chunk
             currentChunkFile = try AVAudioFile(
@@ -463,13 +524,12 @@ private final class SystemAudioRecorder: @unchecked Sendable {
                 commonFormat: .pcmFormatFloat32,
                 interleaved: audioFormat.isInterleaved
             )
-            framesInCurrentChunk = 0
+            speechChunker?.reset()
         }
 
         try currentChunkFile?.write(from: buffer)
-        framesInCurrentChunk += AVAudioFramePosition(buffer.frameLength)
 
-        if framesInCurrentChunk >= framesPerChunk {
+        if speechChunker?.recordBuffer(level: level, frameLength: AVAudioFramePosition(buffer.frameLength)) == true {
             finishCurrentChunk()
         }
     }
@@ -491,12 +551,13 @@ private final class SystemAudioRecorder: @unchecked Sendable {
         currentChunk = nil
         currentChunkFile = nil
 
-        guard framesInCurrentChunk > 0 else {
+        guard speechChunker?.shouldEmitCurrentChunk == true else {
             chunk.cleanup()
+            speechChunker?.reset()
             return
         }
 
-        framesInCurrentChunk = 0
+        speechChunker?.reset()
         onLiveCaptionChunk(
             LiveCaptionAudioChunk(
                 index: chunk.index,

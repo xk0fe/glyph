@@ -51,6 +51,21 @@ open build/Glyph.app
 
 The bundle includes `NSMicrophoneUsageDescription`, copies the Python bridge scripts into `Contents/Resources/Scripts`, and signs the app ad hoc for local use.
 
+## Agent CLI
+
+Glyph includes a JSON-first CLI for agents and automation. By default it reads app data from `~/Library/Application Support/LocalScribe`.
+
+```bash
+Scripts/glyph_cli.py list --pretty
+Scripts/glyph_cli.py show D1C8E773 --pretty
+Scripts/glyph_cli.py search "action items" --pretty
+Scripts/glyph_cli.py settings --pretty
+Scripts/glyph_cli.py ask "What decisions were made?" --meeting D1C8E773 --pretty
+Scripts/glyph_cli.py ask "What risks came up across all recordings?" --scope all --save --pretty
+```
+
+Use `--data-dir /path/to/LocalScribe` to point the CLI at another Glyph data directory. The `ask` command invokes `Scripts/ask.py` with the Python executable and local MLX model configured in Glyph settings.
+
 ## Notes
 
 - The first transcription or summary can take time because MLX may download model weights from Hugging Face.

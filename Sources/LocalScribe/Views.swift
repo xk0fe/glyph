@@ -17,6 +17,36 @@ private enum GlyphTypography {
     static let liveCaption = Font.system(size: 13, weight: .regular, design: .default)
 }
 
+private struct GlyphPressButtonStyle: ButtonStyle {
+    var scale: CGFloat = 0.975
+    var pressedOpacity: Double = 0.82
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1)
+            .opacity(configuration.isPressed ? pressedOpacity : 1)
+            .animation(.interactiveSpring(response: 0.18, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+private struct GlyphHoverEffect: ViewModifier {
+    @State private var isHovered = false
+    var scale: CGFloat = 1.012
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isHovered ? scale : 1)
+            .animation(.easeOut(duration: 0.14), value: isHovered)
+            .onHover { isHovered = $0 }
+    }
+}
+
+private extension View {
+    func glyphHoverEffect(scale: CGFloat = 1.012) -> some View {
+        modifier(GlyphHoverEffect(scale: scale))
+    }
+}
+
 private struct TranscriptionLanguageOption: Identifiable {
     let id: String
     let name: String
@@ -190,11 +220,14 @@ struct Sidebar: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlyphPressButtonStyle(scale: 0.985))
                 .foregroundStyle(.white)
                 .background(GlyphStyle.accent)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .glyphHoverEffect(scale: 1.01)
                 .disabled(store.isBusy)
             }
             .padding(.horizontal, 22)
@@ -210,14 +243,19 @@ struct Sidebar: View {
             ScrollView {
                 LazyVStack(spacing: 4) {
                     ForEach(sessions) { session in
-                        SidebarCallRow(
-                            session: session,
-                            isSelected: store.selectedSessionID == session.id
-                        )
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            store.selectedSessionID = session.id
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                store.selectedSessionID = session.id
+                            }
+                        } label: {
+                            SidebarCallRow(
+                                session: session,
+                                isSelected: store.selectedSessionID == session.id
+                            )
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(GlyphPressButtonStyle(scale: 0.985, pressedOpacity: 0.90))
+                        .glyphHoverEffect(scale: 1.006)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -299,6 +337,7 @@ struct CallDocumentView: View {
     let session: MeetingSession
     @State private var showPersonalNotes = false
     @State private var showTranscript = false
+    @State private var isAskGlyphVisible = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -322,7 +361,10 @@ struct CallDocumentView: View {
 
                 Spacer(minLength: 24)
 
-                DetailHeaderActions(session: session)
+                DetailHeaderActions(
+                    session: session,
+                    isAskGlyphVisible: $isAskGlyphVisible
+                )
             }
             .frame(maxWidth: 820, alignment: .leading)
             .padding(.horizontal, 56)
@@ -331,78 +373,64 @@ struct CallDocumentView: View {
             .frame(maxWidth: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(summaryIntro)
-                        .font(.system(size: 16))
-                        .lineSpacing(7)
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        AISummarySection(session: session, items: takeawayItems)
 
-                    Divider()
-                        .padding(.vertical, 36)
+                        Divider()
+                            .padding(.vertical, 30)
 
-                    AISummarySection(session: session, items: takeawayItems)
-
-                    Divider()
-                        .padding(.vertical, 30)
-
-                    AskGlyphSection(session: session)
-
-                    Divider()
-                        .padding(.vertical, 30)
-
-                    CollapsibleDocumentSection(
-                        title: "Personal Notes",
-                        isExpanded: $showPersonalNotes
-                    ) {
-                        UserNotesDocumentView(
-                            text: Binding(
-                                get: { store.sessions.first(where: { $0.id == session.id })?.userNotes ?? session.userNotes },
-                                set: { store.setUserNotes($0, for: session.id) }
+                        CollapsibleDocumentSection(
+                            title: "Personal Notes",
+                            isExpanded: $showPersonalNotes
+                        ) {
+                            UserNotesDocumentView(
+                                text: Binding(
+                                    get: { store.sessions.first(where: { $0.id == session.id })?.userNotes ?? session.userNotes },
+                                    set: { store.setUserNotes($0, for: session.id) }
+                                )
                             )
-                        )
-                        .padding(.top, 16)
-                    }
-
-                    Divider()
-                        .padding(.vertical, 26)
-
-                    CollapsibleDocumentSection(
-                        title: "Transcript",
-                        isExpanded: $showTranscript
-                    ) {
-                        TranscriptDocumentView(lines: transcriptLines)
                             .padding(.top, 16)
+                        }
+
+                        Divider()
+                            .padding(.vertical, 26)
+
+                        CollapsibleDocumentSection(
+                            title: "Transcript",
+                            isExpanded: $showTranscript
+                        ) {
+                            TranscriptDocumentView(lines: transcriptLines)
+                                .padding(.top, 16)
+                        }
+                        .padding(.bottom, 110)
                     }
-                    .padding(.bottom, 110)
+                    .frame(maxWidth: 820, alignment: .leading)
+                    .padding(.horizontal, 56)
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: 820, alignment: .leading)
-                .padding(.horizontal, 56)
-                .frame(maxWidth: .infinity)
-            }
-            .safeAreaInset(edge: .bottom) {
-                if session.audioPath != nil {
-                    AudioPlayerBar(session: session)
+                .safeAreaInset(edge: .bottom) {
+                    if session.audioPath != nil {
+                        AudioPlayerBar(session: session)
+                            .id(session.id)
+                            .padding(.horizontal, 22)
+                            .padding(.bottom, 22)
+                    }
+                }
+
+                if isAskGlyphVisible {
+                    Divider()
+
+                    AskGlyphPanel(session: session)
                         .id(session.id)
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, 22)
+                        .frame(width: 400)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
+            .animation(.easeInOut(duration: 0.18), value: isAskGlyphVisible)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-    }
-
-    private var summaryIntro: String {
-        let notes = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let summary = MarkdownSections.summary(from: notes), !summary.isEmpty {
-            return summary
-        }
-
-        let transcript = session.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        if transcript.isEmpty {
-            return "No generated summary yet. Record or import a call, then generate AI notes from a template."
-        }
-
-        return "Transcript is ready. Choose a template and generate an AI summary."
     }
 
     private var documentMetadata: String {
@@ -443,6 +471,7 @@ struct CallDocumentView: View {
 struct DetailHeaderActions: View {
     @EnvironmentObject private var store: MeetingStore
     let session: MeetingSession
+    @Binding var isAskGlyphVisible: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -455,7 +484,21 @@ struct DetailHeaderActions: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
                 .disabled(store.isBusy)
+                .glyphHoverEffect(scale: 1.018)
             }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isAskGlyphVisible.toggle()
+                }
+            } label: {
+                Label(
+                    isAskGlyphVisible ? "Hide chat" : "Show chat",
+                    systemImage: isAskGlyphVisible ? "sidebar.right" : "text.bubble"
+                )
+            }
+            .help(isAskGlyphVisible ? "Hide Ask Glyph" : "Show Ask Glyph")
+            .glyphHoverEffect(scale: 1.018)
         }
         .buttonStyle(.bordered)
         .controlSize(.regular)
@@ -512,6 +555,7 @@ struct AISummarySection: View {
                 }
                 .menuStyle(.borderlessButton)
                 .disabled(isGenerating || store.isBusy)
+                .glyphHoverEffect(scale: 1.018)
                 .sheet(isPresented: $isShowingTemplates) {
                     NoteTemplatesView()
                         .environmentObject(store)
@@ -537,6 +581,7 @@ struct AISummarySection: View {
                 .tint(GlyphStyle.accent)
                 .disabled(isGenerating || store.isBusy || session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .animation(.easeInOut(duration: 0.18), value: isGenerating)
+                .glyphHoverEffect(scale: 1.018)
             }
 
             ZStack(alignment: .topLeading) {
@@ -621,7 +666,7 @@ struct AISummaryFallbackText: View {
     }
 }
 
-struct AskGlyphSection: View {
+struct AskGlyphPanel: View {
     @EnvironmentObject private var store: MeetingStore
     let session: MeetingSession
     @State private var question = ""
@@ -636,68 +681,65 @@ struct AskGlyphSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Text("Ask Glyph")
-                    .font(GlyphTypography.sectionHeader)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 10) {
+                    Text("𐦂")
+                        .font(.system(size: 25))
+                        .foregroundStyle(GlyphStyle.accent)
 
-                Spacer()
+                    Text("Ask Glyph")
+                        .font(.system(size: 22, weight: .bold, design: .default))
 
-                Picker("Scope", selection: $scope) {
-                    ForEach(MeetingChatScope.allCases, id: \.self) { option in
-                        Text(option.title).tag(option)
-                    }
+                    Spacer()
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 260)
-                .disabled(isAsking)
+
+                AskGlyphScopeControl(scope: $scope, isDisabled: isAsking)
             }
+            .padding(.horizontal, 28)
+            .padding(.top, 32)
+            .padding(.bottom, 18)
 
-            VStack(alignment: .leading, spacing: 10) {
-                if currentSession.chatMessages.isEmpty {
-                    AskGlyphEmptyState()
-                } else {
-                    ForEach(currentSession.chatMessages) { message in
-                        AskGlyphMessageBubble(message: message)
-                    }
-                }
-
-                if isAsking {
-                    AskGlyphThinkingBubble()
-                }
-            }
-
-            HStack(spacing: 10) {
-                TextField(scope == .current ? "Ask about this recording..." : "Ask across all recordings...", text: $question)
-                    .textFieldStyle(.plain)
-                    .font(GlyphTypography.liveCaption)
-                    .padding(.horizontal, 12)
-                    .frame(height: 38)
-                    .background(Color(nsColor: .textBackgroundColor).opacity(0.68))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(Color.secondary.opacity(0.16))
-                    }
-                    .onSubmit(send)
-                    .disabled(isAsking)
-
-                Button {
-                    send()
-                } label: {
-                    if isAsking {
-                        ProgressView()
-                            .controlSize(.small)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 24) {
+                    if currentSession.chatMessages.isEmpty {
+                        AskGlyphEmptyState()
+                            .padding(.top, 24)
                     } else {
-                        Image(systemName: "arrow.up")
+                        ForEach(currentSession.chatMessages) { message in
+                            AskGlyphMessageBubble(message: message)
+                        }
+                    }
+
+                    if isAsking {
+                        AskGlyphThinkingBubble()
                     }
                 }
-                .frame(width: 38, height: 38)
-                .buttonStyle(.borderedProminent)
-                .tint(GlyphStyle.accent)
-                .disabled(isAsking || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            AskGlyphComposer(
+                question: $question,
+                scope: scope,
+                isAsking: isAsking,
+                onSend: send
+            )
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
         }
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(nsColor: .windowBackgroundColor),
+                    Color(nsColor: .controlBackgroundColor).opacity(0.55)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
     }
 
     private func send() {
@@ -708,66 +750,237 @@ struct AskGlyphSection: View {
     }
 }
 
+struct AskGlyphComposer: View {
+    @Binding var question: String
+    let scope: MeetingChatScope
+    let isAsking: Bool
+    let onSend: () -> Void
+
+    private var canSend: Bool {
+        !isAsking && !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                TextField(scope == .current ? "Ask about this recording..." : "Ask anything across recordings...", text: $question)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 14))
+                    .padding(.leading, 14)
+                    .frame(height: 48)
+                    .onSubmit(onSend)
+                    .disabled(isAsking)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    onSend()
+                } label: {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(canSend ? GlyphStyle.accent : Color.secondary.opacity(0.22))
+                            .frame(width: 36, height: 36)
+
+                        if isAsking {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(GlyphPressButtonStyle(scale: 0.94))
+                .disabled(!canSend)
+                .padding(.trailing, 6)
+                .glyphHoverEffect(scale: canSend ? 1.04 : 1)
+            }
+
+            HStack(spacing: 8) {
+                Text("Local MLX")
+                    .font(GlyphTypography.metadata)
+                    .foregroundStyle(.secondary)
+
+                Circle()
+                    .fill(Color.secondary.opacity(0.6))
+                    .frame(width: 3, height: 3)
+
+                Text(scope.title)
+                    .font(GlyphTypography.metadata)
+                    .foregroundStyle(.secondary)
+
+                Spacer()
+
+                Image(systemName: "paperclip")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
+        }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.50))
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(canSend ? GlyphStyle.accent.opacity(0.75) : Color.secondary.opacity(0.18), lineWidth: canSend ? 1.2 : 1)
+        }
+        .shadow(color: Color.black.opacity(0.10), radius: 18, x: 0, y: 8)
+    }
+}
+
+struct AskGlyphScopeControl: View {
+    @Binding var scope: MeetingChatScope
+    let isDisabled: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(MeetingChatScope.allCases, id: \.self) { option in
+                Button {
+                    scope = option
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(scope == option ? Color.white : Color.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                        .background {
+                            if scope == option {
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .fill(GlyphStyle.accent)
+                            }
+                        }
+                }
+                .buttonStyle(GlyphPressButtonStyle(scale: 0.96, pressedOpacity: 0.88))
+                .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .glyphHoverEffect(scale: 1.018)
+                .disabled(isDisabled)
+            }
+        }
+        .padding(3)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.44))
+        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
+    }
+}
+
 struct AskGlyphEmptyState: View {
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "text.bubble")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(GlyphStyle.accent)
-                .frame(width: 30, height: 30)
-                .background(GlyphStyle.accent.opacity(0.10))
-                .clipShape(Circle())
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+                Text("Ready to explore your recordings")
+                    .font(.system(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(.secondary)
 
-            Text("Ask a question about transcripts, notes, summaries, decisions, or follow-ups.")
-                .font(GlyphTypography.liveCaption)
+            Text("Ask about summaries, transcripts, decisions, risks, or follow-ups.")
+                .font(.system(size: 14))
                 .foregroundStyle(.secondary)
+                .lineSpacing(4)
         }
-        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 struct AskGlyphMessageBubble: View {
     let message: MeetingChatMessage
+    @State private var feedback: Feedback?
+
+    private enum Feedback {
+        case positive
+        case negative
+    }
 
     private var isUser: Bool {
         message.role == .user
     }
 
     var body: some View {
-        HStack(alignment: .top) {
-            if isUser { Spacer(minLength: 80) }
+        Group {
+            if isUser {
+                HStack {
+                    Spacer(minLength: 54)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(message.text)
-                    .font(GlyphTypography.liveCaption)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(message.text)
+                            .font(.system(size: 14))
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
 
-                Text(scopeLabel)
-                    .font(GlyphTypography.metadata)
-                    .foregroundStyle(.secondary)
+                        Text("\(message.scope.title)  ·  \(message.createdAt.formatted(date: .omitted, time: .shortened))")
+                            .font(GlyphTypography.metadata)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.44))
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Text("𐦂")
+                            .font(.system(size: 24))
+                            .foregroundStyle(GlyphStyle.accent)
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(message.text)
+                                .font(.system(size: 15))
+                                .lineSpacing(6)
+                                .textSelection(.enabled)
+
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.text")
+                                    .font(.system(size: 13, weight: .medium))
+
+                                Text("Sources: \(message.scope == .current ? "This recording" : "All recordings")")
+                                    .font(.system(size: 13))
+
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(.green)
+                            }
+                            .foregroundStyle(.secondary)
+
+                            HStack(spacing: 16) {
+                                Button {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(message.text, forType: .string)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .help("Copy answer")
+                                .buttonStyle(GlyphPressButtonStyle(scale: 0.88))
+                                .glyphHoverEffect(scale: 1.12)
+
+                                Button {
+                                    feedback = feedback == .positive ? nil : .positive
+                                } label: {
+                                    Image(systemName: feedback == .positive ? "hand.thumbsup.fill" : "hand.thumbsup")
+                                }
+                                .help("Good answer")
+                                .buttonStyle(GlyphPressButtonStyle(scale: 0.88))
+                                .glyphHoverEffect(scale: 1.12)
+
+                                Button {
+                                    feedback = feedback == .negative ? nil : .negative
+                                } label: {
+                                    Image(systemName: feedback == .negative ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                                }
+                                .help("Bad answer")
+                                .buttonStyle(GlyphPressButtonStyle(scale: 0.88))
+                                .glyphHoverEffect(scale: 1.12)
+                            }
+                            .font(.system(size: 15))
+                            .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(isUser ? GlyphStyle.accent.opacity(0.12) : Color(nsColor: .controlBackgroundColor).opacity(0.72))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(isUser ? GlyphStyle.accent.opacity(0.22) : Color.secondary.opacity(0.14))
-            }
-            .frame(maxWidth: 560, alignment: isUser ? .trailing : .leading)
-
-            if !isUser { Spacer(minLength: 80) }
-        }
-        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
-    }
-
-    private var scopeLabel: String {
-        switch message.role {
-        case .user:
-            return message.scope.title
-        case .assistant:
-            return "Glyph"
         }
     }
 }
@@ -776,8 +989,21 @@ struct AskGlyphThinkingBubble: View {
     @State private var pulse = false
 
     var body: some View {
-        HStack {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 14, weight: .medium))
+
+                Text("Exploring your recordings")
+                    .font(.system(size: 14, weight: .medium))
+            }
+            .foregroundStyle(.secondary)
+
+            HStack(spacing: 10) {
+                Text("𐦂")
+                    .font(.system(size: 24))
+                    .foregroundStyle(GlyphStyle.accent)
+
                 ForEach(0..<3, id: \.self) { index in
                     Circle()
                         .fill(GlyphStyle.accent.opacity(pulse ? 0.78 : 0.24))
@@ -790,13 +1016,8 @@ struct AskGlyphThinkingBubble: View {
                         )
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.72))
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-            Spacer(minLength: 80)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .onAppear { pulse = true }
     }
 }
@@ -855,7 +1076,8 @@ struct CollapsibleDocumentSection<Content: View>: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlyphPressButtonStyle(scale: 0.992, pressedOpacity: 0.86))
+            .glyphHoverEffect(scale: 1.004)
 
             if isExpanded {
                 content()
@@ -1006,6 +1228,7 @@ struct NoteTemplatesView: View {
                         dismiss()
                     }
                     .buttonStyle(.borderedProminent)
+                    .glyphHoverEffect(scale: 1.018)
                 }
                 .padding(.horizontal, 20)
                 .frame(height: 52)
@@ -1022,7 +1245,8 @@ struct NoteTemplatesView: View {
                     .background(Color(nsColor: .controlBackgroundColor).opacity(0.92))
                     .clipShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlyphPressButtonStyle(scale: 0.90))
+            .glyphHoverEffect(scale: 1.08)
             .padding(16)
         }
         .onAppear {
@@ -1045,7 +1269,8 @@ struct NoteTemplatesView: View {
                         .font(.system(size: 13, weight: .semibold))
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlyphPressButtonStyle(scale: 0.97))
+            .glyphHoverEffect(scale: 1.018)
 
             Text("My templates")
                 .font(.system(size: 12, weight: .semibold))
@@ -1054,13 +1279,16 @@ struct NoteTemplatesView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(store.settings.customTemplates) { template in
-                        TemplateSidebarRow(
-                            template: template,
-                            isSelected: selectedTemplateID == template.id
-                        )
-                        .onTapGesture {
+                        Button {
                             selectTemplate(template)
+                        } label: {
+                            TemplateSidebarRow(
+                                template: template,
+                                isSelected: selectedTemplateID == template.id
+                            )
                         }
+                        .buttonStyle(GlyphPressButtonStyle(scale: 0.985, pressedOpacity: 0.90))
+                        .glyphHoverEffect(scale: 1.006)
                     }
 
                     if !store.settings.customTemplates.isEmpty {
@@ -1074,13 +1302,16 @@ struct NoteTemplatesView: View {
                         .padding(.vertical, 4)
 
                     ForEach(PromptTemplate.templates) { template in
-                        TemplateSidebarRow(
-                            template: template,
-                            isSelected: selectedTemplateID == template.id
-                        )
-                        .onTapGesture {
+                        Button {
                             selectTemplate(template)
+                        } label: {
+                            TemplateSidebarRow(
+                                template: template,
+                                isSelected: selectedTemplateID == template.id
+                            )
                         }
+                        .buttonStyle(GlyphPressButtonStyle(scale: 0.985, pressedOpacity: 0.90))
+                        .glyphHoverEffect(scale: 1.006)
                     }
                 }
             }
@@ -1423,9 +1654,10 @@ struct TranscriptDocumentView: View {
                     .font(GlyphTypography.sectionHeader)
                 Spacer()
                 Button("Show more") {}
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlyphPressButtonStyle(scale: 0.94))
                     .foregroundStyle(Color.blue)
                     .disabled(lines.count <= 3)
+                    .glyphHoverEffect(scale: lines.count <= 3 ? 1 : 1.04)
             }
 
             VStack(alignment: .leading, spacing: 20) {
@@ -1468,8 +1700,9 @@ struct AudioPlayerBar: View {
                     .background(Color(nsColor: .controlBackgroundColor))
                     .clipShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlyphPressButtonStyle(scale: 0.92))
             .disabled(!playback.hasAudio)
+            .glyphHoverEffect(scale: playback.hasAudio ? 1.05 : 1)
 
             Button {
                 playback.rewind15()
@@ -1477,8 +1710,9 @@ struct AudioPlayerBar: View {
                 Image(systemName: "gobackward.15")
                     .font(.system(size: 21))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GlyphPressButtonStyle(scale: 0.88))
             .disabled(!playback.hasAudio)
+            .glyphHoverEffect(scale: playback.hasAudio ? 1.08 : 1)
 
             Text(formatTime(playback.currentTime))
                 .font(.system(size: 13))
@@ -1531,6 +1765,7 @@ struct AudioPlayerBar: View {
             }
             .menuStyle(.borderlessButton)
             .disabled(!playback.hasAudio)
+            .glyphHoverEffect(scale: playback.hasAudio ? 1.04 : 1)
 
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 18))
@@ -1577,97 +1812,135 @@ struct AudioPlayerBar: View {
 
 struct RecordingCallView: View {
     @EnvironmentObject private var store: MeetingStore
+    @State private var isShowingLiveCaptions = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Image(systemName: "record.circle.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(GlyphStyle.accent)
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    Image(systemName: "record.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(GlyphStyle.accent)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    TextField(
-                        "Recording title",
-                        text: Binding(
-                            get: { store.selectedSession?.title ?? "" },
-                            set: { store.setTitle($0) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        TextField(
+                            "Recording title",
+                            text: Binding(
+                                get: { store.selectedSession?.title ?? "" },
+                                set: { store.setTitle($0) }
+                            )
                         )
-                    )
-                    .font(GlyphTypography.meetingTitle)
-                    .textFieldStyle(.plain)
-                    Text("Microphone and Mac audio")
-                        .font(GlyphTypography.metadata)
-                        .foregroundStyle(.secondary)
+                        .font(GlyphTypography.meetingTitle)
+                        .textFieldStyle(.plain)
+                        Text("Microphone and Mac audio")
+                            .font(GlyphTypography.metadata)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    RecordingLanguagePicker()
+
+                    Button(role: .destructive) {
+                        store.stopRecordingAndTranscribe()
+                    } label: {
+                        Label("Stop", systemImage: "stop.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .glyphHoverEffect(scale: 1.018)
                 }
+                .padding(.horizontal, 30)
+                .padding(.top, 58)
+                .padding(.bottom, 24)
 
-                Spacer()
+                Divider()
 
-                RecordingLanguagePicker()
-
-                Button(role: .destructive) {
-                    store.stopRecordingAndTranscribe()
-                } label: {
-                    Label("Stop", systemImage: "stop.fill")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            }
-            .padding(.horizontal, 30)
-            .padding(.top, 58)
-            .padding(.bottom, 24)
-
-            Divider()
-
-            HStack(alignment: .top, spacing: 28) {
                 LiveCallNotesEditor(
                     text: Binding(
                         get: { store.selectedSession?.userNotes ?? "" },
                         set: { store.setUserNotes($0) }
                     )
                 )
-                .frame(minWidth: 360, idealWidth: 430, maxWidth: 520)
+                .frame(maxWidth: 820, maxHeight: .infinity)
+                .padding(.horizontal, 64)
+                .padding(.top, 44)
+                .padding(.bottom, 92)
 
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        Text("Live Captions")
-                            .font(GlyphTypography.sectionHeader)
-                        Spacer()
-                        RecordingActivityIndicator(level: store.audioActivityLevel)
-                    }
+                Spacer(minLength: 0)
 
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                if store.liveCaptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Text("Listening...")
-                                        .font(GlyphTypography.liveCaption)
-                                        .foregroundStyle(.secondary)
-                                        .id("caption-bottom")
-                                } else {
-                                    ForEach(store.liveCaptionLines) { line in
-                                        LiveCaptionRow(line: line)
-                                    }
-                                    Color.clear
-                                        .frame(height: 1)
-                                        .id("caption-bottom")
-                                }
-                            }
-                            .padding(.vertical, 8)
-                        }
-                        .onChange(of: store.liveCaptionText) { _ in
-                            proxy.scrollTo("caption-bottom", anchor: .bottom)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                StatusBarView()
             }
-            .padding(.horizontal, 64)
-            .padding(.vertical, 44)
+            .background(Color(nsColor: .windowBackgroundColor))
 
-            Spacer(minLength: 0)
-
-            StatusBarView()
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    isShowingLiveCaptions.toggle()
+                }
+            } label: {
+                RecordingActivityIndicator(level: store.audioActivityLevel)
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            }
+            .buttonStyle(GlyphPressButtonStyle(scale: 0.96, pressedOpacity: 0.88))
+            .glyphHoverEffect(scale: 1.025)
+            .padding(.bottom, 18)
+            .popover(isPresented: $isShowingLiveCaptions, arrowEdge: .bottom) {
+                LiveCaptionsPopover()
+                    .environmentObject(store)
+                    .frame(width: 520, height: 420)
+            }
+            .help("Show live captions")
         }
+    }
+}
+
+struct LiveCaptionsPopover: View {
+    @EnvironmentObject private var store: MeetingStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 10) {
+                Text("Live Captions")
+                    .font(GlyphTypography.sectionHeader)
+
+                Spacer()
+
+                RecordingActivityIndicator(level: store.audioActivityLevel)
+            }
+
+            Divider()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if store.liveCaptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Listening...")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                Text("Captions will appear here when speech is detected.")
+                                    .font(GlyphTypography.liveCaption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.top, 4)
+                            .id("caption-bottom")
+                        } else {
+                            ForEach(store.liveCaptionLines) { line in
+                                LiveCaptionRow(line: line)
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("caption-bottom")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .onChange(of: store.liveCaptionText) { _ in
+                    proxy.scrollTo("caption-bottom", anchor: .bottom)
+                }
+            }
+        }
+        .padding(20)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 }
@@ -1709,6 +1982,7 @@ struct RecordingLanguagePicker: View {
         .buttonStyle(.bordered)
         .controlSize(.large)
         .help("Whisper language. Use Auto for multilingual calls.")
+        .glyphHoverEffect(scale: 1.018)
     }
 }
 
