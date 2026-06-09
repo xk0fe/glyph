@@ -8,6 +8,15 @@ private enum GlyphStyle {
     static let divider = Color.black.opacity(0.08)
 }
 
+private enum GlyphTypography {
+    static let appTitle = Font.system(size: 28, weight: .bold, design: .default)
+    static let meetingTitle = Font.system(size: 28, weight: .bold, design: .default)
+    static let sectionHeader = Font.system(size: 15, weight: .semibold, design: .default)
+    static let sidebarRowTitle = Font.system(size: 14, weight: .medium, design: .default)
+    static let metadata = Font.system(size: 12, weight: .regular, design: .default)
+    static let liveCaption = Font.system(size: 13, weight: .regular, design: .default)
+}
+
 struct ContentView: View {
     @EnvironmentObject private var store: MeetingStore
     @State private var isImportingAudio = false
@@ -134,7 +143,7 @@ struct Sidebar: View {
                         .foregroundStyle(GlyphStyle.accent)
 
                     Text("Glyph")
-                        .font(.system(size: 30, weight: .bold))
+                        .font(GlyphTypography.appTitle)
                         .foregroundStyle(.primary)
                 }
 
@@ -159,11 +168,11 @@ struct Sidebar: View {
                 .disabled(store.isBusy)
             }
             .padding(.horizontal, 22)
-            .padding(.top, 20)
+            .padding(.top, 18)
             .padding(.bottom, 26)
 
             Text("Recent")
-                .font(.system(size: 13, weight: .semibold))
+                .font(GlyphTypography.sectionHeader)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 22)
                 .padding(.bottom, 10)
@@ -227,10 +236,10 @@ struct SidebarCallRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(session.title)
-                    .font(.system(size: 14, weight: .medium))
+                    .font(GlyphTypography.sidebarRowTitle)
                     .lineLimit(1)
                 Text(rowMetadata)
-                    .font(.system(size: 12))
+                    .font(GlyphTypography.metadata)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
@@ -263,10 +272,8 @@ struct CallDocumentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DetailToolbar(session: session)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 12) {
                     TextField(
                         "Call title",
                         text: Binding(
@@ -274,19 +281,31 @@ struct CallDocumentView: View {
                             set: { store.setTitle($0, for: session.id) }
                         )
                     )
-                    .font(.system(size: 34, weight: .bold))
+                    .font(GlyphTypography.meetingTitle)
                     .textFieldStyle(.plain)
-                    .padding(.top, 46)
+                    .lineLimit(1)
 
                     Text(documentMetadata)
-                        .font(.system(size: 15))
+                        .font(GlyphTypography.metadata)
                         .foregroundStyle(.secondary)
-                        .padding(.top, 18)
+                }
 
+                Spacer(minLength: 24)
+
+                DetailHeaderActions(session: session)
+            }
+            .frame(maxWidth: 820, alignment: .leading)
+            .padding(.horizontal, 56)
+            .padding(.top, 18)
+            .padding(.bottom, 30)
+            .frame(maxWidth: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(summaryIntro)
                         .font(.system(size: 16))
                         .lineSpacing(7)
-                        .padding(.top, 34)
 
                     Divider()
                         .padding(.vertical, 36)
@@ -386,14 +405,12 @@ struct CallDocumentView: View {
     }
 }
 
-struct DetailToolbar: View {
+struct DetailHeaderActions: View {
     @EnvironmentObject private var store: MeetingStore
     let session: MeetingSession
 
     var body: some View {
-        HStack {
-            Spacer()
-
+        HStack(spacing: 10) {
             if session.audioPath != nil && session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button {
                     store.transcribeExistingRecording(sessionID: session.id)
@@ -401,6 +418,7 @@ struct DetailToolbar: View {
                     Label("Transcribe", systemImage: "waveform.badge.magnifyingglass")
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
                 .disabled(store.isBusy)
             }
 
@@ -414,8 +432,8 @@ struct DetailToolbar: View {
             }
             .disabled(true)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 22)
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
     }
 }
 
@@ -441,7 +459,7 @@ struct AISummarySection: View {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 12) {
                 Text("AI Summary")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(GlyphTypography.sectionHeader)
 
                 Spacer()
 
@@ -555,9 +573,9 @@ struct AISummaryEmptyState: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(hasTranscript ? "Ready to generate" : "No summary yet")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(GlyphTypography.sectionHeader)
                 Text(hasTranscript ? "Choose a template and generate notes for this recording." : "Record or import audio, then Glyph will transcribe and summarize it.")
-                    .font(.system(size: 13))
+                    .font(GlyphTypography.liveCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -621,13 +639,13 @@ struct CollapsibleDocumentSection<Content: View>: View {
                         .frame(width: 16)
 
                     Text(title)
-                        .font(.system(size: 18, weight: .bold))
+                        .font(GlyphTypography.sectionHeader)
                         .foregroundStyle(.primary)
 
                     Spacer()
 
                     Text(isExpanded ? "Hide" : "Show")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(GlyphTypography.sectionHeader)
                         .foregroundStyle(GlyphStyle.accentDark)
                 }
                 .contentShape(Rectangle())
@@ -1123,10 +1141,10 @@ struct GeneratedSummaryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Generated Summary")
-                .font(.system(size: 17, weight: .bold))
+                .font(GlyphTypography.sectionHeader)
 
             Text(text)
-                .font(.system(size: 15))
+                .font(GlyphTypography.liveCaption)
                 .lineSpacing(6)
                 .foregroundStyle(text == "No generated summary yet." ? .secondary : .primary)
         }
@@ -1139,7 +1157,7 @@ struct UserNotesDocumentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Your Notes")
-                .font(.system(size: 17, weight: .bold))
+                .font(GlyphTypography.sectionHeader)
 
             ZStack(alignment: .topLeading) {
                 PlainNotesTextView(text: $text, fontSize: 15, lineSpacing: 0)
@@ -1148,7 +1166,7 @@ struct UserNotesDocumentView: View {
 
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text("Notes you type during the call will appear here.")
-                        .font(.system(size: 15))
+                        .font(GlyphTypography.liveCaption)
                         .foregroundStyle(.secondary)
                         .padding(16)
                         .allowsHitTesting(false)
@@ -1170,7 +1188,7 @@ struct KeyTakeawaysView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Key Takeaways")
-                .font(.system(size: 17, weight: .bold))
+                .font(GlyphTypography.sectionHeader)
 
             VStack(alignment: .leading, spacing: 18) {
                 ForEach(items.prefix(5), id: \.self) { item in
@@ -1181,7 +1199,7 @@ struct KeyTakeawaysView: View {
                             .padding(.top, 1)
 
                         Text(item)
-                            .font(.system(size: 15))
+                            .font(GlyphTypography.liveCaption)
                             .lineSpacing(3)
                     }
                 }
@@ -1197,7 +1215,7 @@ struct TranscriptDocumentView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
                 Text("Transcript")
-                    .font(.system(size: 17, weight: .bold))
+                    .font(GlyphTypography.sectionHeader)
                 Spacer()
                 Button("Show more") {}
                     .buttonStyle(.plain)
@@ -1209,16 +1227,16 @@ struct TranscriptDocumentView: View {
                 ForEach(lines.prefix(4)) { line in
                     HStack(alignment: .top, spacing: 24) {
                         Text(line.timestamp)
-                            .font(.system(size: 14))
+                            .font(GlyphTypography.metadata)
                             .foregroundStyle(.secondary)
                             .frame(width: 48, alignment: .leading)
 
                         VStack(alignment: .leading, spacing: 5) {
                             Text(line.speaker)
-                                .font(.system(size: 14, weight: .medium))
+                                .font(GlyphTypography.sidebarRowTitle)
                                 .foregroundStyle(.secondary)
                             Text(line.text)
-                                .font(.system(size: 14))
+                                .font(GlyphTypography.liveCaption)
                                 .lineSpacing(3)
                         }
                     }
@@ -1358,8 +1376,8 @@ struct RecordingCallView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-            Image(systemName: "record.circle.fill")
-                .font(.system(size: 30))
+                Image(systemName: "record.circle.fill")
+                    .font(.system(size: 30))
                     .foregroundStyle(GlyphStyle.accent)
 
                 VStack(alignment: .leading, spacing: 4) {
@@ -1370,9 +1388,10 @@ struct RecordingCallView: View {
                             set: { store.setTitle($0) }
                         )
                     )
-                    .font(.system(size: 30, weight: .bold))
+                    .font(GlyphTypography.meetingTitle)
                     .textFieldStyle(.plain)
                     Text("Microphone and Mac audio")
+                        .font(GlyphTypography.metadata)
                         .foregroundStyle(.secondary)
                 }
 
@@ -1386,7 +1405,9 @@ struct RecordingCallView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
             }
-            .padding(30)
+            .padding(.horizontal, 30)
+            .padding(.top, 58)
+            .padding(.bottom, 24)
 
             Divider()
 
@@ -1402,7 +1423,7 @@ struct RecordingCallView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack {
                         Text("Live Captions")
-                            .font(.system(size: 18, weight: .bold))
+                            .font(GlyphTypography.sectionHeader)
                         Spacer()
                         ProgressView()
                             .controlSize(.small)
@@ -1413,7 +1434,7 @@ struct RecordingCallView: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 if store.liveCaptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                     Text("Listening...")
-                                        .font(.system(size: 14, weight: .medium))
+                                        .font(GlyphTypography.liveCaption)
                                         .foregroundStyle(.secondary)
                                         .id("caption-bottom")
                                 } else {
@@ -1455,7 +1476,7 @@ struct LiveCaptionRow: View {
             }
 
             Text(line.text)
-                .font(.system(size: 13, weight: .regular))
+                .font(GlyphTypography.liveCaption)
                 .lineSpacing(3)
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
@@ -1488,7 +1509,7 @@ struct LiveCallNotesEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Your Notes")
-                    .font(.system(size: 18, weight: .bold))
+                    .font(GlyphTypography.sectionHeader)
                 Spacer()
                 Image(systemName: "square.and.pencil")
                     .foregroundStyle(.secondary)

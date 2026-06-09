@@ -15,6 +15,7 @@ app: build
 	mkdir -p "$(APP_DIR)/Contents/MacOS" "$(APP_DIR)/Contents/Resources/Scripts"
 	cp "$(EXECUTABLE)" "$(APP_DIR)/Contents/MacOS/$(APP_NAME)"
 	cp Resources/Info.plist "$(APP_DIR)/Contents/Info.plist"
+	cp Resources/AppIcon.icns "$(APP_DIR)/Contents/Resources/AppIcon.icns"
 	cp Scripts/*.py "$(APP_DIR)/Contents/Resources/Scripts/"
 	chmod +x "$(APP_DIR)/Contents/MacOS/$(APP_NAME)" "$(APP_DIR)/Contents/Resources/Scripts/"*.py
 	codesign --force --deep --sign - "$(APP_DIR)" >/dev/null 2>&1 || true
