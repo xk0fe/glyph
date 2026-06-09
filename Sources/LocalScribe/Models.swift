@@ -75,7 +75,12 @@ struct MeetingSession: Identifiable, Codable, Equatable {
 }
 
 struct AppSettings: Codable, Equatable {
-    var whisperModel: String = "mlx-community/whisper-tiny"
+    static let defaultLiveWhisperModel = "mlx-community/whisper-tiny"
+    static let defaultFinalWhisperModel = "mlx-community/whisper-small"
+
+    var whisperModel: String = AppSettings.defaultLiveWhisperModel
+    var liveWhisperModel: String = AppSettings.defaultLiveWhisperModel
+    var finalWhisperModel: String = AppSettings.defaultFinalWhisperModel
     var llmModel: String = "mlx-community/Llama-3.2-3B-Instruct-4bit"
     var pythonExecutable: String = "/Users/k0fe/Documents/Home/ProgrammingProjects/macos/transcriber/.venv/bin/python"
     var language: String = "auto"
@@ -86,6 +91,8 @@ struct AppSettings: Codable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case whisperModel
+        case liveWhisperModel
+        case finalWhisperModel
         case llmModel
         case pythonExecutable
         case language
@@ -99,7 +106,14 @@ struct AppSettings: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        whisperModel = try container.decodeIfPresent(String.self, forKey: .whisperModel) ?? "mlx-community/whisper-tiny"
+        let legacyWhisperModel = try container.decodeIfPresent(String.self, forKey: .whisperModel) ?? AppSettings.defaultLiveWhisperModel
+        let legacyLooksTiny = legacyWhisperModel.localizedCaseInsensitiveContains("tiny")
+
+        whisperModel = legacyWhisperModel
+        liveWhisperModel = try container.decodeIfPresent(String.self, forKey: .liveWhisperModel)
+            ?? (legacyLooksTiny ? legacyWhisperModel : AppSettings.defaultLiveWhisperModel)
+        finalWhisperModel = try container.decodeIfPresent(String.self, forKey: .finalWhisperModel)
+            ?? (legacyLooksTiny ? AppSettings.defaultFinalWhisperModel : legacyWhisperModel)
         llmModel = try container.decodeIfPresent(String.self, forKey: .llmModel) ?? "mlx-community/Llama-3.2-3B-Instruct-4bit"
         pythonExecutable = try container.decodeIfPresent(String.self, forKey: .pythonExecutable) ?? "/Users/k0fe/Documents/Home/ProgrammingProjects/macos/transcriber/.venv/bin/python"
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? "auto"

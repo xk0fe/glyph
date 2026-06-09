@@ -11,6 +11,7 @@ final class MeetingStore: ObservableObject {
     @Published var status: AppStatus = .idle
     @Published var liveCaptionText = ""
     @Published var liveCaptionLines: [LiveCaptionLine] = []
+    @Published var audioActivityLevel: Double = 0
     @Published private(set) var summarizingSessionID: MeetingSession.ID?
 
     private let audioRecorder = AudioRecorder()
@@ -177,6 +178,7 @@ final class MeetingStore: ObservableObject {
             do {
                 liveCaptionText = ""
                 liveCaptionLines = []
+                audioActivityLevel = 0
                 let captionSessionID = UUID()
                 liveCaptionSessionID = captionSessionID
 
@@ -188,11 +190,17 @@ final class MeetingStore: ObservableObject {
                         Task { @MainActor [weak self] in
                             self?.enqueueLiveCaptionChunk(chunk, sessionID: captionSessionID)
                         }
+                    },
+                    onAudioLevel: { [weak self] level in
+                        Task { @MainActor [weak self] in
+                            self?.setAudioActivityLevel(level)
+                        }
                     }
                 )
                 activeRecordingSessionID = createSession()
                 status = .recording
             } catch {
+                audioActivityLevel = 0
                 status = .failed(error.localizedDescription)
             }
         }
@@ -201,6 +209,7 @@ final class MeetingStore: ObservableObject {
     func stopRecordingAndTranscribe() {
         guard status == .recording else { return }
         status = .transcribing
+        audioActivityLevel = 0
         liveCaptionSessionID = UUID()
         liveCaptionTail?.cancel()
         liveCaptionTail = nil
@@ -232,9 +241,16 @@ final class MeetingStore: ObservableObject {
             } catch {
                 activeRecordingURL = nil
                 activeRecordingSessionID = nil
+                audioActivityLevel = 0
                 status = .failed(error.localizedDescription)
             }
         }
+    }
+
+    private func setAudioActivityLevel(_ level: Double) {
+        guard status == .recording else { return }
+        let clamped = min(max(level, 0), 1)
+        audioActivityLevel = max(clamped, audioActivityLevel * 0.72)
     }
 
     private func enqueueLiveCaptionChunk(_ chunk: LiveCaptionAudioChunk, sessionID: UUID) {

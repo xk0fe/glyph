@@ -7,7 +7,7 @@ final class MLXService {
             settings.pythonExecutable,
             script.path,
             "--audio", audioURL.path,
-            "--model", settings.whisperModel,
+            "--model", settings.finalWhisperModel,
             "--language", settings.language
         ]
 

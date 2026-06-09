@@ -54,7 +54,7 @@ actor LiveWhisperTranscriber {
         process.arguments = [
             settings.pythonExecutable,
             scriptURL.path,
-            "--model", settings.whisperModel,
+            "--model", settings.liveWhisperModel,
             "--language", settings.language
         ]
         process.environment = Self.processEnvironment()

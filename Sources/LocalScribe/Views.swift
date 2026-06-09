@@ -9,12 +9,42 @@ private enum GlyphStyle {
 }
 
 private enum GlyphTypography {
-    static let appTitle = Font.system(size: 28, weight: .bold, design: .default)
+    static let appTitle = Font.system(size: 28, weight: .bold, design: .rounded)
     static let meetingTitle = Font.system(size: 28, weight: .bold, design: .default)
     static let sectionHeader = Font.system(size: 15, weight: .semibold, design: .default)
-    static let sidebarRowTitle = Font.system(size: 14, weight: .medium, design: .default)
+    static let sidebarRowTitle = Font.system(size: 14, weight: .regular, design: .default)
     static let metadata = Font.system(size: 12, weight: .regular, design: .default)
     static let liveCaption = Font.system(size: 13, weight: .regular, design: .default)
+}
+
+private struct TranscriptionLanguageOption: Identifiable {
+    let id: String
+    let name: String
+    let detail: String
+
+    static let options: [TranscriptionLanguageOption] = [
+        .init(id: "auto", name: "Auto", detail: "Detect language"),
+        .init(id: "en", name: "English", detail: "en"),
+        .init(id: "ru", name: "Russian", detail: "ru"),
+        .init(id: "es", name: "Spanish", detail: "es"),
+        .init(id: "fr", name: "French", detail: "fr"),
+        .init(id: "de", name: "German", detail: "de"),
+        .init(id: "pt", name: "Portuguese", detail: "pt"),
+        .init(id: "it", name: "Italian", detail: "it"),
+        .init(id: "uk", name: "Ukrainian", detail: "uk"),
+        .init(id: "zh", name: "Chinese", detail: "zh"),
+        .init(id: "ja", name: "Japanese", detail: "ja"),
+        .init(id: "ko", name: "Korean", detail: "ko")
+    ]
+
+    static func label(for id: String) -> String {
+        options.first { $0.id == normalized(id) }?.name ?? id.uppercased()
+    }
+
+    static func normalized(_ id: String) -> String {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.isEmpty ? "auto" : trimmed
+    }
 }
 
 struct ContentView: View {
@@ -421,16 +451,6 @@ struct DetailHeaderActions: View {
                 .controlSize(.regular)
                 .disabled(store.isBusy)
             }
-
-            Button {} label: {
-                Image(systemName: "square.and.arrow.up")
-            }
-            .disabled(true)
-
-            Button {} label: {
-                Image(systemName: "ellipsis")
-            }
-            .disabled(true)
         }
         .buttonStyle(.bordered)
         .controlSize(.regular)
@@ -1397,6 +1417,8 @@ struct RecordingCallView: View {
 
                 Spacer()
 
+                RecordingLanguagePicker()
+
                 Button(role: .destructive) {
                     store.stopRecordingAndTranscribe()
                 } label: {
@@ -1425,8 +1447,7 @@ struct RecordingCallView: View {
                         Text("Live Captions")
                             .font(GlyphTypography.sectionHeader)
                         Spacer()
-                        ProgressView()
-                            .controlSize(.small)
+                        RecordingActivityIndicator(level: store.audioActivityLevel)
                     }
 
                     ScrollViewReader { proxy in
@@ -1463,6 +1484,97 @@ struct RecordingCallView: View {
             StatusBarView()
         }
         .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+struct RecordingLanguagePicker: View {
+    @EnvironmentObject private var store: MeetingStore
+
+    private var languageBinding: Binding<String> {
+        Binding(
+            get: { TranscriptionLanguageOption.normalized(store.settings.language) },
+            set: { newValue in
+                store.settings.language = TranscriptionLanguageOption.normalized(newValue)
+                store.persistSettings()
+            }
+        )
+    }
+
+    var body: some View {
+        Menu {
+            ForEach(TranscriptionLanguageOption.options) { option in
+                Button {
+                    languageBinding.wrappedValue = option.id
+                } label: {
+                    if languageBinding.wrappedValue == option.id {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
+                    }
+                }
+            }
+        } label: {
+            Label(
+                TranscriptionLanguageOption.label(for: store.settings.language),
+                systemImage: "globe"
+            )
+            .labelStyle(.titleAndIcon)
+        }
+        .menuStyle(.borderlessButton)
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .help("Whisper language. Use Auto for multilingual calls.")
+    }
+}
+
+struct RecordingActivityIndicator: View {
+    let level: Double
+
+    private let barCount = 18
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            let phase = context.date.timeIntervalSinceReferenceDate * 7.5
+            HStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 3) {
+                    ForEach(0..<barCount, id: \.self) { index in
+                        Capsule(style: .continuous)
+                            .fill(GlyphStyle.accent)
+                            .frame(width: 3, height: barHeight(index: index, phase: phase))
+                            .opacity(barOpacity(index: index, phase: phase))
+                    }
+                }
+                .frame(width: 105, height: 22)
+
+                Text(level > 0.08 ? "Audio" : "Recording")
+                    .font(GlyphTypography.metadata)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 54, alignment: .leading)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.72))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(GlyphStyle.accent.opacity(level > 0.08 ? 0.34 : 0.14))
+            }
+        }
+        .frame(height: 34)
+        .help("Live audio capture activity")
+    }
+
+    private func barHeight(index: Int, phase: Double) -> CGFloat {
+        let normalized = min(max(level, 0), 1)
+        let idleMotion = 0.12 + 0.08 * sin(phase + Double(index) * 0.6)
+        let audioMotion = normalized * (0.38 + 0.62 * abs(sin(phase + Double(index) * 0.9)))
+        let strength = max(idleMotion, audioMotion)
+        return 4 + CGFloat(strength) * 18
+    }
+
+    private func barOpacity(index: Int, phase: Double) -> Double {
+        let normalized = min(max(level, 0), 1)
+        return min(0.38 + normalized * 0.62 + 0.08 * abs(sin(phase + Double(index))), 1)
     }
 }
 
@@ -1690,13 +1802,26 @@ struct SettingsView: View {
                     }
                 ))
 
-                TextField("Whisper model", text: Binding(
-                    get: { store.settings.whisperModel },
+                TextField("Live captions Whisper model", text: Binding(
+                    get: { store.settings.liveWhisperModel },
                     set: {
-                        store.settings.whisperModel = $0
+                        store.settings.liveWhisperModel = $0.isEmpty ? AppSettings.defaultLiveWhisperModel : $0
+                        store.settings.whisperModel = store.settings.liveWhisperModel
                         store.persistSettings()
                     }
                 ))
+
+                TextField("Final transcription Whisper model", text: Binding(
+                    get: { store.settings.finalWhisperModel },
+                    set: {
+                        store.settings.finalWhisperModel = $0.isEmpty ? AppSettings.defaultFinalWhisperModel : $0
+                        store.persistSettings()
+                    }
+                ))
+
+                Text("Live captions favor speed. Final transcription can use a larger model for better accuracy.")
+                    .font(GlyphTypography.metadata)
+                    .foregroundStyle(.secondary)
 
                 TextField("LLM model", text: Binding(
                     get: { store.settings.llmModel },
@@ -1706,13 +1831,18 @@ struct SettingsView: View {
                     }
                 ))
 
-                TextField("Language", text: Binding(
-                    get: { store.settings.language },
+                Picker("Language", selection: Binding(
+                    get: { TranscriptionLanguageOption.normalized(store.settings.language) },
                     set: {
-                        store.settings.language = $0.isEmpty ? "auto" : $0
+                        store.settings.language = TranscriptionLanguageOption.normalized($0)
                         store.persistSettings()
                     }
-                ))
+                )) {
+                    ForEach(TranscriptionLanguageOption.options) { option in
+                        Text("\(option.name) (\(option.detail))")
+                            .tag(option.id)
+                    }
+                }
 
                 Stepper(
                     "Summary token limit: \(store.settings.summaryTokenLimit)",

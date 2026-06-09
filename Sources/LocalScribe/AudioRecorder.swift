@@ -27,7 +27,8 @@ final class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     func start(
         recordingsDirectory: URL,
-        onLiveCaptionChunk: @escaping @Sendable (LiveCaptionAudioChunk) -> Void
+        onLiveCaptionChunk: @escaping @Sendable (LiveCaptionAudioChunk) -> Void,
+        onAudioLevel: @escaping @Sendable (Double) -> Void
     ) async throws -> URL {
         try await preflightCapturePermissions()
 
@@ -58,12 +59,14 @@ final class AudioRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
         let microphoneLiveChunkRecorder = MicrophoneLiveChunkRecorder(
             liveChunksDirectory: liveChunksDirectory,
-            onLiveCaptionChunk: onLiveCaptionChunk
+            onLiveCaptionChunk: onLiveCaptionChunk,
+            onAudioLevel: onAudioLevel
         )
         let systemAudioRecorder = SystemAudioRecorder(
             outputURL: systemAudioURL,
             liveChunksDirectory: liveChunksDirectory,
-            onLiveCaptionChunk: onLiveCaptionChunk
+            onLiveCaptionChunk: onLiveCaptionChunk,
+            onAudioLevel: onAudioLevel
         )
         try microphoneLiveChunkRecorder.start()
         do {
@@ -126,6 +129,7 @@ private final class MicrophoneLiveChunkRecorder {
 
     private let liveChunksDirectory: URL
     private let onLiveCaptionChunk: @Sendable (LiveCaptionAudioChunk) -> Void
+    private let onAudioLevel: @Sendable (Double) -> Void
     private let engine = AVAudioEngine()
     private var audioFormat: AVAudioFormat?
     private var currentChunk: LiveChunkState?
@@ -133,13 +137,16 @@ private final class MicrophoneLiveChunkRecorder {
     private var framesInCurrentChunk: AVAudioFramePosition = 0
     private var framesPerChunk: AVAudioFramePosition = 0
     private var chunkIndex = 0
+    private var lastLevelUpdate = Date.distantPast
 
     init(
         liveChunksDirectory: URL,
-        onLiveCaptionChunk: @escaping @Sendable (LiveCaptionAudioChunk) -> Void
+        onLiveCaptionChunk: @escaping @Sendable (LiveCaptionAudioChunk) -> Void,
+        onAudioLevel: @escaping @Sendable (Double) -> Void
     ) {
         self.liveChunksDirectory = liveChunksDirectory
         self.onLiveCaptionChunk = onLiveCaptionChunk
+        self.onAudioLevel = onAudioLevel
     }
 
     func start() throws {
@@ -171,6 +178,7 @@ private final class MicrophoneLiveChunkRecorder {
     private func append(_ buffer: AVAudioPCMBuffer) {
         do {
             guard let audioFormat else { return }
+            publishAudioLevel(from: buffer)
 
             if currentChunk == nil {
                 let chunk = makeChunk()
@@ -193,6 +201,13 @@ private final class MicrophoneLiveChunkRecorder {
         } catch {
             // The audio tap cannot surface errors synchronously. The next chunk will retry.
         }
+    }
+
+    private func publishAudioLevel(from buffer: AVAudioPCMBuffer) {
+        let now = Date()
+        guard now.timeIntervalSince(lastLevelUpdate) >= 0.06 else { return }
+        lastLevelUpdate = now
+        onAudioLevel(buffer.normalizedAudioLevel)
     }
 
     private func makeChunk() -> LiveChunkState {
@@ -236,6 +251,7 @@ private final class SystemAudioRecorder: @unchecked Sendable {
     private let outputURL: URL
     private let liveChunksDirectory: URL
     private let onLiveCaptionChunk: @Sendable (LiveCaptionAudioChunk) -> Void
+    private let onAudioLevel: @Sendable (Double) -> Void
     private let queue = DispatchQueue(label: "dev.local.localscribe.system-audio")
     private var processTapID: AudioObjectID = .unknown
     private var aggregateDeviceID: AudioObjectID = .unknown
@@ -248,15 +264,18 @@ private final class SystemAudioRecorder: @unchecked Sendable {
     private var framesInCurrentChunk: AVAudioFramePosition = 0
     private var framesPerChunk: AVAudioFramePosition = 0
     private var chunkIndex = 0
+    private var lastLevelUpdate = Date.distantPast
 
     init(
         outputURL: URL,
         liveChunksDirectory: URL,
-        onLiveCaptionChunk: @escaping @Sendable (LiveCaptionAudioChunk) -> Void
+        onLiveCaptionChunk: @escaping @Sendable (LiveCaptionAudioChunk) -> Void,
+        onAudioLevel: @escaping @Sendable (Double) -> Void
     ) {
         self.outputURL = outputURL
         self.liveChunksDirectory = liveChunksDirectory
         self.onLiveCaptionChunk = onLiveCaptionChunk
+        self.onAudioLevel = onAudioLevel
     }
 
     func start() async throws {
@@ -418,10 +437,18 @@ private final class SystemAudioRecorder: @unchecked Sendable {
         do {
             try fullRecordingFile?.write(from: buffer)
             didCaptureAudio = true
+            publishAudioLevel(from: buffer)
             try appendLiveChunkBuffer(buffer)
         } catch {
             // The audio callback cannot surface errors synchronously. Stop will clean up partial output.
         }
+    }
+
+    private func publishAudioLevel(from buffer: AVAudioPCMBuffer) {
+        let now = Date()
+        guard now.timeIntervalSince(lastLevelUpdate) >= 0.06 else { return }
+        lastLevelUpdate = now
+        onAudioLevel(buffer.normalizedAudioLevel)
     }
 
     private func appendLiveChunkBuffer(_ buffer: AVAudioPCMBuffer) throws {
@@ -597,6 +624,45 @@ private extension AudioObjectID {
             throw LocalScribeError.processFailed("Could not read system audio format: \(status.audioStatusDescription)")
         }
         return description
+    }
+}
+
+private extension AVAudioPCMBuffer {
+    var normalizedAudioLevel: Double {
+        guard frameLength > 0, let channelData = floatChannelData else { return 0 }
+
+        let channelCount = Int(format.channelCount)
+        let frameCount = Int(frameLength)
+        guard channelCount > 0, frameCount > 0 else { return 0 }
+
+        var sum: Float = 0
+        var sampleCount = 0
+
+        if format.isInterleaved {
+            let samples = channelData[0]
+            let totalSamples = frameCount * channelCount
+            for index in 0..<totalSamples {
+                let sample = samples[index]
+                sum += sample * sample
+            }
+            sampleCount = totalSamples
+        } else {
+            for channel in 0..<channelCount {
+                let samples = channelData[channel]
+                for frame in 0..<frameCount {
+                    let sample = samples[frame]
+                    sum += sample * sample
+                }
+                sampleCount += frameCount
+            }
+        }
+
+        guard sampleCount > 0 else { return 0 }
+        let rms = sqrt(Double(sum) / Double(sampleCount))
+        guard rms.isFinite, rms > 0 else { return 0 }
+
+        let decibels = 20 * log10(rms)
+        return min(max((decibels + 55) / 55, 0), 1)
     }
 }
 
