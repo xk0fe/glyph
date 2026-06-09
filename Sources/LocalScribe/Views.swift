@@ -1,0 +1,1726 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+private enum GlyphStyle {
+    static let accent = Color(red: 0.76, green: 0.32, blue: 0.02)
+    static let accentDark = Color(red: 0.55, green: 0.23, blue: 0.02)
+    static let sidebarSelection = Color(red: 0.76, green: 0.32, blue: 0.02).opacity(0.09)
+    static let divider = Color.black.opacity(0.08)
+}
+
+struct ContentView: View {
+    @EnvironmentObject private var store: MeetingStore
+    @State private var isImportingAudio = false
+    @State private var searchText = ""
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+                .ignoresSafeArea()
+
+            if store.status == .recording {
+                RecordingCallView()
+            } else {
+                RecordedCallsView(
+                    isImportingAudio: $isImportingAudio,
+                    searchText: $searchText
+                )
+            }
+        }
+        .fileImporter(
+            isPresented: $isImportingAudio,
+            allowedContentTypes: [.audio, .movie],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                store.importAudio(url: url)
+            }
+        }
+    }
+}
+
+struct RecordedCallsView: View {
+    @EnvironmentObject private var store: MeetingStore
+    @Binding var isImportingAudio: Bool
+    @Binding var searchText: String
+
+    private var filteredSessions: [MeetingSession] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return store.sessions }
+        return store.sessions.filter {
+            $0.title.localizedCaseInsensitiveContains(query)
+            || $0.transcript.localizedCaseInsensitiveContains(query)
+            || $0.notes.localizedCaseInsensitiveContains(query)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if case .failed(let message) = store.status {
+                RecordingErrorBanner(message: message)
+            }
+
+            HStack(spacing: 0) {
+                Sidebar(
+                    sessions: filteredSessions,
+                    searchText: $searchText,
+                    isImportingAudio: $isImportingAudio
+                )
+                .frame(width: 300)
+
+                Divider()
+
+                if let session = store.selectedSession {
+                    CallDocumentView(session: session)
+                        .id(session.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    EmptyDocumentView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+    }
+}
+
+struct RecordingErrorBanner: View {
+    @EnvironmentObject private var store: MeetingStore
+    let message: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(GlyphStyle.accent)
+
+            Text(message)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(2)
+
+            Spacer()
+
+            Button("Open Settings") {
+                store.openSystemAudioSettings()
+            }
+            .buttonStyle(.bordered)
+
+            Button {
+                store.status = .idle
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .background(GlyphStyle.accent.opacity(0.10))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject private var store: MeetingStore
+    let sessions: [MeetingSession]
+    @Binding var searchText: String
+    @Binding var isImportingAudio: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Text("𐦂")
+                        .font(.system(size: 42, weight: .regular))
+                        .foregroundStyle(GlyphStyle.accent)
+
+                    Text("Glyph")
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(.primary)
+                }
+
+                SearchField(text: $searchText)
+
+                Button {
+                    store.startRecording()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 18, weight: .medium))
+                        Text("New recording")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .background(GlyphStyle.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .disabled(store.isBusy)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 20)
+            .padding(.bottom, 26)
+
+            Text("Recent")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 10)
+
+            ScrollView {
+                LazyVStack(spacing: 4) {
+                    ForEach(sessions) { session in
+                        SidebarCallRow(
+                            session: session,
+                            isSelected: store.selectedSessionID == session.id
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            store.selectedSessionID = session.id
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+            }
+
+            Spacer(minLength: 18)
+        }
+        .background(.ultraThinMaterial)
+    }
+}
+
+struct SearchField: View {
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search", text: $text)
+                .textFieldStyle(.plain)
+            Text("⌘F")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 42)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.72))
+        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(Color.black.opacity(0.07))
+        )
+    }
+}
+
+struct SidebarCallRow: View {
+    let session: MeetingSession
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "calendar")
+                .font(.system(size: 19))
+                .foregroundStyle(isSelected ? GlyphStyle.accent : Color.secondary)
+                .frame(width: 28)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(session.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1)
+                Text(rowMetadata)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(isSelected ? GlyphStyle.sidebarSelection : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private var rowMetadata: String {
+        let date = session.createdAt.formatted(date: .abbreviated, time: .shortened)
+        return "\(date)  ·  \(durationText)"
+    }
+
+    private var durationText: String {
+        if session.audioPath != nil { return "Audio saved" }
+        if !session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Transcribed" }
+        return "Draft"
+    }
+}
+
+struct CallDocumentView: View {
+    @EnvironmentObject private var store: MeetingStore
+    let session: MeetingSession
+    @State private var showPersonalNotes = false
+    @State private var showTranscript = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            DetailToolbar(session: session)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    TextField(
+                        "Call title",
+                        text: Binding(
+                            get: { store.sessions.first(where: { $0.id == session.id })?.title ?? session.title },
+                            set: { store.setTitle($0, for: session.id) }
+                        )
+                    )
+                    .font(.system(size: 34, weight: .bold))
+                    .textFieldStyle(.plain)
+                    .padding(.top, 46)
+
+                    Text(documentMetadata)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 18)
+
+                    Text(summaryIntro)
+                        .font(.system(size: 16))
+                        .lineSpacing(7)
+                        .padding(.top, 34)
+
+                    Divider()
+                        .padding(.vertical, 36)
+
+                    AISummarySection(session: session, items: takeawayItems)
+
+                    Divider()
+                        .padding(.vertical, 30)
+
+                    CollapsibleDocumentSection(
+                        title: "Personal Notes",
+                        isExpanded: $showPersonalNotes
+                    ) {
+                        UserNotesDocumentView(
+                            text: Binding(
+                                get: { store.sessions.first(where: { $0.id == session.id })?.userNotes ?? session.userNotes },
+                                set: { store.setUserNotes($0, for: session.id) }
+                            )
+                        )
+                        .padding(.top, 16)
+                    }
+
+                    Divider()
+                        .padding(.vertical, 26)
+
+                    CollapsibleDocumentSection(
+                        title: "Transcript",
+                        isExpanded: $showTranscript
+                    ) {
+                        TranscriptDocumentView(lines: transcriptLines)
+                            .padding(.top, 16)
+                    }
+                    .padding(.bottom, 110)
+                }
+                .frame(maxWidth: 820, alignment: .leading)
+                .padding(.horizontal, 56)
+                .frame(maxWidth: .infinity)
+            }
+            .safeAreaInset(edge: .bottom) {
+                if session.audioPath != nil {
+                    AudioPlayerBar(session: session)
+                        .id(session.id)
+                        .padding(.horizontal, 22)
+                        .padding(.bottom, 22)
+                }
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var summaryIntro: String {
+        let notes = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let summary = MarkdownSections.summary(from: notes), !summary.isEmpty {
+            return summary
+        }
+
+        let transcript = session.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if transcript.isEmpty {
+            return "No generated summary yet. Record or import a call, then generate AI notes from a template."
+        }
+
+        return "Transcript is ready. Choose a template and generate an AI summary."
+    }
+
+    private var documentMetadata: String {
+        let date = session.createdAt.formatted(date: .abbreviated, time: .omitted)
+        let time = session.createdAt.formatted(date: .omitted, time: .shortened)
+        let state: String
+        if session.audioPath != nil {
+            state = "Audio saved"
+        } else if !session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            state = "Transcribed"
+        } else {
+            state = "Draft"
+        }
+        return "\(date)  ·  \(time)  ·  \(state)"
+    }
+
+    private var takeawayItems: [String] {
+        let notes = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let extracted = MarkdownSections.bullets(afterHeading: "Key Takeaways", in: notes)
+        if !extracted.isEmpty {
+            return extracted
+        }
+
+        let decisions = MarkdownSections.bullets(afterHeading: "Decisions", in: notes)
+        if !decisions.isEmpty {
+            return decisions
+        }
+
+        let summaryBullets = MarkdownSections.bullets(afterHeading: "Summary", in: notes)
+        return summaryBullets
+    }
+
+    private var transcriptLines: [TranscriptLine] {
+        TranscriptLine.makeLines(from: session.transcript)
+    }
+}
+
+struct DetailToolbar: View {
+    @EnvironmentObject private var store: MeetingStore
+    let session: MeetingSession
+
+    var body: some View {
+        HStack {
+            Spacer()
+
+            if session.audioPath != nil && session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    store.transcribeExistingRecording(sessionID: session.id)
+                } label: {
+                    Label("Transcribe", systemImage: "waveform.badge.magnifyingglass")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.isBusy)
+            }
+
+            Button {} label: {
+                Image(systemName: "square.and.arrow.up")
+            }
+            .disabled(true)
+
+            Button {} label: {
+                Image(systemName: "ellipsis")
+            }
+            .disabled(true)
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 22)
+    }
+}
+
+struct AISummarySection: View {
+    @EnvironmentObject private var store: MeetingStore
+    let session: MeetingSession
+    let items: [String]
+    @State private var isShowingTemplates = false
+
+    private var selectedPrompt: PromptTemplate {
+        store.selectedTemplate
+    }
+
+    private var isGenerating: Bool {
+        store.summarizingSessionID == session.id
+    }
+
+    private var hasGeneratedNotes: Bool {
+        !session.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 12) {
+                Text("AI Summary")
+                    .font(.system(size: 18, weight: .bold))
+
+                Spacer()
+
+                Menu {
+                    ForEach(store.templates) { prompt in
+                        Button {
+                            store.selectPrompt(prompt)
+                        } label: {
+                            if prompt.id == selectedPrompt.id {
+                                Label("\(prompt.icon) \(prompt.name)", systemImage: "checkmark")
+                            } else {
+                                Text("\(prompt.icon) \(prompt.name)")
+                            }
+                        }
+                    }
+                    Divider()
+                    Button {
+                        isShowingTemplates = true
+                    } label: {
+                        Label("Manage templates", systemImage: "square.and.pencil")
+                    }
+                } label: {
+                    Text("\(selectedPrompt.icon) \(selectedPrompt.name)")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
+                .disabled(isGenerating || store.isBusy)
+                .sheet(isPresented: $isShowingTemplates) {
+                    NoteTemplatesView()
+                        .environmentObject(store)
+                        .frame(width: 980, height: 680)
+                }
+
+                Button {
+                    store.generateSession(id: session.id, using: selectedPrompt)
+                } label: {
+                    HStack(spacing: 8) {
+                        if isGenerating {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: session.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "sparkles" : "arrow.clockwise")
+                        }
+                        Text(isGenerating ? "Generating" : buttonTitle)
+                    }
+                    .frame(height: 34)
+                    .frame(minWidth: 112)
+                }
+                .buttonStyle(.bordered)
+                .tint(GlyphStyle.accent)
+                .disabled(isGenerating || store.isBusy || session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .animation(.easeInOut(duration: 0.18), value: isGenerating)
+            }
+
+            ZStack(alignment: .topLeading) {
+                if isGenerating {
+                    GeneratingSummaryPlaceholder()
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else if !hasGeneratedNotes {
+                    AISummaryEmptyState(hasTranscript: !session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .transition(.opacity)
+                } else if items.isEmpty {
+                    AISummaryFallbackText(text: summaryFallbackText)
+                        .transition(.opacity)
+                } else {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(items.prefix(5), id: \.self) { item in
+                            HStack(alignment: .top, spacing: 16) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(GlyphStyle.accent)
+                                    .font(.system(size: 18))
+                                    .padding(.top, 1)
+
+                                Text(item)
+                                    .font(.system(size: 16))
+                                    .lineSpacing(4)
+                            }
+                        }
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.22), value: isGenerating)
+        }
+    }
+
+    private var buttonTitle: String {
+        session.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Generate" : "Regenerate"
+    }
+
+    private var summaryFallbackText: String {
+        let notes = session.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let summary = MarkdownSections.summary(from: notes), !summary.isEmpty {
+            return summary
+        }
+        return notes
+    }
+}
+
+struct AISummaryEmptyState: View {
+    let hasTranscript: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: hasTranscript ? "sparkles" : "waveform")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(GlyphStyle.accent)
+                .frame(width: 34, height: 34)
+                .background(GlyphStyle.accent.opacity(0.10))
+                .clipShape(Circle())
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(hasTranscript ? "Ready to generate" : "No summary yet")
+                    .font(.system(size: 15, weight: .semibold))
+                Text(hasTranscript ? "Choose a template and generate notes for this recording." : "Record or import audio, then Glyph will transcribe and summarize it.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct AISummaryFallbackText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 15))
+            .lineSpacing(5)
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct GeneratingSummaryPlaceholder: View {
+    @State private var pulse = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            ForEach(0..<4, id: \.self) { index in
+                HStack(spacing: 16) {
+                    Circle()
+                        .fill(GlyphStyle.accent.opacity(pulse ? 0.26 : 0.12))
+                        .frame(width: 18, height: 18)
+
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color.secondary.opacity(pulse ? 0.18 : 0.08))
+                        .frame(width: [360, 470, 310, 420][index], height: 14)
+                }
+            }
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                pulse = true
+            }
+        }
+    }
+}
+
+struct CollapsibleDocumentSection<Content: View>: View {
+    let title: String
+    @Binding var isExpanded: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 18) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 16)
+
+                    Text(title)
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(.primary)
+
+                    Spacer()
+
+                    Text(isExpanded ? "Hide" : "Show")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(GlyphStyle.accentDark)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                content()
+            }
+        }
+    }
+}
+
+struct GenerationControls: View {
+    @EnvironmentObject private var store: MeetingStore
+    let session: MeetingSession
+    @State private var isShowingTemplates = false
+
+    private var selectedPrompt: PromptTemplate {
+        store.selectedTemplate
+    }
+
+    private var isGenerating: Bool {
+        store.summarizingSessionID == session.id
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Menu {
+                ForEach(store.templates) { prompt in
+                    Button {
+                        store.selectPrompt(prompt)
+                    } label: {
+                        if prompt.id == selectedPrompt.id {
+                            Label("\(prompt.icon) \(prompt.name)", systemImage: "checkmark")
+                        } else {
+                            Text("\(prompt.icon) \(prompt.name)")
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    isShowingTemplates = true
+                } label: {
+                    Label("Manage templates", systemImage: "square.and.pencil")
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(selectedPrompt.icon)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(selectedPrompt.name)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(selectedPrompt.subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isGenerating || store.isBusy)
+            .sheet(isPresented: $isShowingTemplates) {
+                NoteTemplatesView()
+                    .environmentObject(store)
+                    .frame(width: 980, height: 680)
+            }
+
+            Button {
+                store.generateSession(id: session.id, using: selectedPrompt)
+            } label: {
+                HStack(spacing: 8) {
+                    if isGenerating {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "sparkles")
+                    }
+                    Text(isGenerating ? "Generating" : generationButtonTitle)
+                }
+                    .frame(height: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(isGenerating || store.isBusy || session.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            if let promptID = session.lastPromptID {
+                Text("Last generated with \(store.template(id: promptID).name)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+    }
+
+    private var generationButtonTitle: String {
+        session.notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Generate" : "Regenerate"
+    }
+}
+
+struct NoteTemplatesView: View {
+    @EnvironmentObject private var store: MeetingStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedTemplateID: PromptTemplate.ID?
+    @State private var draftTemplate: PromptTemplate?
+
+    private var selectedTemplate: PromptTemplate {
+        if let draftTemplate { return draftTemplate }
+        if let selectedTemplateID {
+            return store.template(id: selectedTemplateID)
+        }
+        return store.selectedTemplate
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            HStack(spacing: 0) {
+                templateSidebar
+                    .frame(width: 250)
+
+                Divider()
+
+                templateEditor
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            VStack {
+                Spacer()
+
+                HStack {
+                    if !selectedTemplate.isBuiltIn {
+                        Button(role: .destructive) {
+                            if let selectedTemplateID {
+                                store.deleteTemplate(id: selectedTemplateID)
+                                selectTemplate(store.selectedTemplate)
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                        .disabled(selectedTemplateID == nil)
+                    }
+
+                    Spacer()
+
+                    Button("Apply template") {
+                        if let draftTemplate, !draftTemplate.isBuiltIn {
+                            store.updateTemplate(normalizedTemplate(draftTemplate))
+                        }
+                        store.selectPrompt(selectedTemplate)
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 20)
+                .frame(height: 52)
+                .background(.regularMaterial)
+            }
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(Color(nsColor: .controlBackgroundColor).opacity(0.92))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(16)
+        }
+        .onAppear {
+            selectTemplate(store.selectedTemplate)
+        }
+    }
+
+    private var templateSidebar: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Button {
+                let template = store.createTemplate()
+                selectTemplate(template)
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "plus")
+                        .frame(width: 30, height: 30)
+                        .background(Color.secondary.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    Text("New template")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+            }
+            .buttonStyle(.plain)
+
+            Text("My templates")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(store.settings.customTemplates) { template in
+                        TemplateSidebarRow(
+                            template: template,
+                            isSelected: selectedTemplateID == template.id
+                        )
+                        .onTapGesture {
+                            selectTemplate(template)
+                        }
+                    }
+
+                    if !store.settings.customTemplates.isEmpty {
+                        Divider()
+                            .padding(.vertical, 10)
+                    }
+
+                    Text("Built in")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+
+                    ForEach(PromptTemplate.templates) { template in
+                        TemplateSidebarRow(
+                            template: template,
+                            isSelected: selectedTemplateID == template.id
+                        )
+                        .onTapGesture {
+                            selectTemplate(template)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+    }
+
+    private var templateEditor: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(alignment: .center, spacing: 16) {
+                editableTextField(
+                    "Emoji",
+                    text: Binding(
+                        get: { draftTemplate?.icon ?? selectedTemplate.icon },
+                        set: { newValue in
+                            updateDraft { template in
+                                template.icon = template.iconReplacing(with: newValue)
+                            }
+                        }
+                    ),
+                    width: 46
+                )
+                .font(.system(size: 24))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    editableTextField(
+                        "Template name",
+                        text: Binding(
+                            get: { draftTemplate?.name ?? selectedTemplate.name },
+                            set: { newValue in
+                                updateDraft { template in
+                                    template.name = newValue
+                                }
+                            }
+                        )
+                    )
+                    .font(.system(size: 28, weight: .semibold))
+
+                    Text(selectedTemplate.isBuiltIn ? "Built-in template" : "Private to me")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Meeting Context")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                editableTextField(
+                    "Give Glyph an overview of the meeting and your goals for it",
+                    text: Binding(
+                        get: { draftTemplate?.meetingContext ?? selectedTemplate.meetingContext },
+                        set: { newValue in
+                            updateDraft { template in
+                                template.meetingContext = newValue
+                            }
+                        }
+                    )
+                )
+                .padding(12)
+                .background(Color(nsColor: .textBackgroundColor).opacity(0.66))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.secondary.opacity(0.18))
+                )
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Sections")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                ForEach(Array(selectedTemplate.sections.enumerated()), id: \.element.id) { index, section in
+                    TemplateSectionEditor(
+                        section: section,
+                        isEditable: !selectedTemplate.isBuiltIn,
+                        onChange: { updated in
+                            updateDraft { template in
+                                guard template.sections.indices.contains(index) else { return }
+                                template.sections[index] = updated
+                            }
+                        },
+                        onDelete: {
+                            updateDraft { template in
+                                guard template.sections.indices.contains(index), template.sections.count > 1 else { return }
+                                template.sections.remove(at: index)
+                            }
+                        }
+                    )
+                }
+
+                if !selectedTemplate.isBuiltIn {
+                    Button {
+                        updateDraft {
+                            $0.sections.append(
+                                PromptSection(
+                                    title: "Section title",
+                                    instructions: "Instructions for Glyph..."
+                                )
+                            )
+                        }
+                    } label: {
+                        Label("Add Section", systemImage: "plus")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(32)
+        .disabled(selectedTemplate.isBuiltIn)
+        .opacity(selectedTemplate.isBuiltIn ? 0.82 : 1)
+    }
+
+    private func selectTemplate(_ template: PromptTemplate) {
+        selectedTemplateID = template.id
+        draftTemplate = template.isBuiltIn ? nil : template
+    }
+
+    private func updateDraft(_ transform: (inout PromptTemplate) -> Void) {
+        guard var template = draftTemplate, !template.isBuiltIn else { return }
+        transform(&template)
+        draftTemplate = template
+        store.updateTemplate(normalizedTemplate(template))
+    }
+
+    private func normalizedTemplate(_ template: PromptTemplate) -> PromptTemplate {
+        var template = template
+        let name = template.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        template.name = name.isEmpty ? "Untitled template" : name
+        let icon = template.icon.trimmingCharacters(in: .whitespacesAndNewlines)
+        template.icon = String(icon.first ?? "📝")
+        template.sections = template.sections.map {
+            PromptSection(
+                id: $0.id,
+                title: $0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Section title" : $0.title,
+                instructions: $0.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Instructions for Glyph..." : $0.instructions
+            )
+        }
+        if template.sections.isEmpty {
+            template.sections = [PromptSection(title: "Summary", instructions: "Summarize the important points.")]
+        }
+        return template
+    }
+
+    private func editableTextField(_ title: String, text: Binding<String>, width: CGFloat? = nil) -> some View {
+        TextField(title, text: text)
+            .textFieldStyle(.plain)
+            .frame(width: width)
+    }
+}
+
+private extension PromptTemplate {
+    func iconReplacing(with newValue: String) -> String {
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.first ?? "📝")
+    }
+}
+
+struct TemplateSidebarRow: View {
+    let template: PromptTemplate
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(template.icon)
+                .font(.system(size: 17))
+                .frame(width: 36, height: 36)
+                .background(GlyphStyle.accent.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(template.name)
+                    .font(.system(size: 14, weight: .medium))
+                    .lineLimit(1)
+                Text(template.isBuiltIn ? "Glyph" : "Mine")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(isSelected ? Color.secondary.opacity(0.13) : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+    }
+}
+
+struct TemplateSectionEditor: View {
+    let section: PromptSection
+    let isEditable: Bool
+    let onChange: (PromptSection) -> Void
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "circle.grid.2x3.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+                .padding(.top, 12)
+
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Section title", text: Binding(
+                    get: { section.title },
+                    set: {
+                        var updated = section
+                        updated.title = $0
+                        onChange(updated)
+                    }
+                ))
+                .font(.system(size: 16, weight: .semibold))
+                .textFieldStyle(.plain)
+                .disabled(!isEditable)
+
+                TextField("Instructions for Glyph...", text: Binding(
+                    get: { section.instructions },
+                    set: {
+                        var updated = section
+                        updated.instructions = $0
+                        onChange(updated)
+                    }
+                ), axis: .vertical)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .textFieldStyle(.plain)
+                .lineLimit(1...3)
+                .disabled(!isEditable)
+            }
+
+            if isEditable {
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .padding(.top, 8)
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .textBackgroundColor).opacity(0.66))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(Color.secondary.opacity(0.18))
+        )
+    }
+}
+
+struct GeneratedSummaryView: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Generated Summary")
+                .font(.system(size: 17, weight: .bold))
+
+            Text(text)
+                .font(.system(size: 15))
+                .lineSpacing(6)
+                .foregroundStyle(text == "No generated summary yet." ? .secondary : .primary)
+        }
+    }
+}
+
+struct UserNotesDocumentView: View {
+    @Binding var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your Notes")
+                .font(.system(size: 17, weight: .bold))
+
+            ZStack(alignment: .topLeading) {
+                PlainNotesTextView(text: $text, fontSize: 15, lineSpacing: 0)
+                    .padding(16)
+                    .frame(minHeight: 120)
+
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Notes you type during the call will appear here.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .padding(16)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.black.opacity(0.06))
+            )
+        }
+    }
+}
+
+struct KeyTakeawaysView: View {
+    let items: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Key Takeaways")
+                .font(.system(size: 17, weight: .bold))
+
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(items.prefix(5), id: \.self) { item in
+                    HStack(alignment: .top, spacing: 13) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.blue)
+                            .font(.system(size: 18))
+                            .padding(.top, 1)
+
+                        Text(item)
+                            .font(.system(size: 15))
+                            .lineSpacing(3)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct TranscriptDocumentView: View {
+    let lines: [TranscriptLine]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack {
+                Text("Transcript")
+                    .font(.system(size: 17, weight: .bold))
+                Spacer()
+                Button("Show more") {}
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.blue)
+                    .disabled(lines.count <= 3)
+            }
+
+            VStack(alignment: .leading, spacing: 20) {
+                ForEach(lines.prefix(4)) { line in
+                    HStack(alignment: .top, spacing: 24) {
+                        Text(line.timestamp)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 48, alignment: .leading)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(line.speaker)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Text(line.text)
+                                .font(.system(size: 14))
+                                .lineSpacing(3)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct AudioPlayerBar: View {
+    @EnvironmentObject private var playback: AudioPlaybackController
+    let session: MeetingSession
+    @State private var isScrubbing = false
+    @State private var scrubTime: Double = 0
+
+    var body: some View {
+        HStack(spacing: 18) {
+            Button {
+                playback.togglePlayPause()
+            } label: {
+                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 18))
+                    .frame(width: 44, height: 44)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!playback.hasAudio)
+
+            Button {
+                playback.rewind15()
+            } label: {
+                Image(systemName: "gobackward.15")
+                    .font(.system(size: 21))
+            }
+            .buttonStyle(.plain)
+            .disabled(!playback.hasAudio)
+
+            Text(formatTime(playback.currentTime))
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(width: 44, alignment: .trailing)
+
+            Slider(
+                value: Binding(
+                    get: { isScrubbing ? scrubTime : playback.currentTime },
+                    set: { scrubTime = $0 }
+                ),
+                in: 0...max(playback.duration, 0.01),
+                onEditingChanged: { editing in
+                    if editing {
+                        scrubTime = playback.currentTime
+                        isScrubbing = true
+                    } else {
+                        let target = scrubTime
+                        isScrubbing = false
+                        playback.seek(to: target)
+                    }
+                }
+            )
+            .tint(GlyphStyle.accent)
+            .disabled(!playback.hasAudio || playback.duration <= 0)
+
+            Text(formatTime(playback.duration))
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .frame(width: 44, alignment: .leading)
+
+            Menu {
+                ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                    Button {
+                        playback.setRate(Float(rate))
+                    } label: {
+                        if abs(Double(playback.playbackRate) - rate) < 0.01 {
+                            Label(rateLabel(rate), systemImage: "checkmark")
+                        } else {
+                            Text(rateLabel(rate))
+                        }
+                    }
+                }
+            } label: {
+                Text(rateLabel(Double(playback.playbackRate)))
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 38)
+            }
+            .menuStyle(.borderlessButton)
+            .disabled(!playback.hasAudio)
+
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 18))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 72)
+        .background(.regularMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.black.opacity(0.08))
+        )
+        .shadow(color: .black.opacity(0.05), radius: 16, y: 8)
+        .onAppear {
+            playback.load(path: session.audioPath)
+            scrubTime = playback.currentTime
+        }
+        .onChange(of: session.audioPath) { newValue in
+            playback.load(path: newValue)
+            scrubTime = 0
+            isScrubbing = false
+        }
+        .onChange(of: session.id) { _ in
+            playback.load(path: session.audioPath)
+            scrubTime = 0
+            isScrubbing = false
+        }
+    }
+
+    private func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite && seconds >= 0 else { return "00:00" }
+        let rounded = Int(seconds.rounded())
+        return String(format: "%02d:%02d", rounded / 60, rounded % 60)
+    }
+
+    private func rateLabel(_ rate: Double) -> String {
+        if rate == floor(rate) {
+            return "\(Int(rate))×"
+        }
+        return String(format: "%.2g×", rate)
+    }
+}
+
+struct RecordingCallView: View {
+    @EnvironmentObject private var store: MeetingStore
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+            Image(systemName: "record.circle.fill")
+                .font(.system(size: 30))
+                    .foregroundStyle(GlyphStyle.accent)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField(
+                        "Recording title",
+                        text: Binding(
+                            get: { store.selectedSession?.title ?? "" },
+                            set: { store.setTitle($0) }
+                        )
+                    )
+                    .font(.system(size: 30, weight: .bold))
+                    .textFieldStyle(.plain)
+                    Text("Microphone and Mac audio")
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button(role: .destructive) {
+                    store.stopRecordingAndTranscribe()
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+            .padding(30)
+
+            Divider()
+
+            HStack(alignment: .top, spacing: 28) {
+                LiveCallNotesEditor(
+                    text: Binding(
+                        get: { store.selectedSession?.userNotes ?? "" },
+                        set: { store.setUserNotes($0) }
+                    )
+                )
+                .frame(minWidth: 360, idealWidth: 430, maxWidth: 520)
+
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text("Live Captions")
+                            .font(.system(size: 18, weight: .bold))
+                        Spacer()
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 10) {
+                                if store.liveCaptionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Text("Listening...")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                        .id("caption-bottom")
+                                } else {
+                                    ForEach(store.liveCaptionLines) { line in
+                                        LiveCaptionRow(line: line)
+                                    }
+                                    Color.clear
+                                        .frame(height: 1)
+                                        .id("caption-bottom")
+                                }
+                            }
+                            .padding(.vertical, 8)
+                        }
+                        .onChange(of: store.liveCaptionText) { _ in
+                            proxy.scrollTo("caption-bottom", anchor: .bottom)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .padding(.horizontal, 64)
+            .padding(.vertical, 44)
+
+            Spacer(minLength: 0)
+
+            StatusBarView()
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+struct LiveCaptionRow: View {
+    let line: LiveCaptionLine
+
+    var body: some View {
+        HStack {
+            if line.isUser {
+                Spacer(minLength: 72)
+            }
+
+            Text(line.text)
+                .font(.system(size: 13, weight: .regular))
+                .lineSpacing(3)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(line.isUser ? userBubbleColor : computerBubbleColor)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .frame(maxWidth: 520, alignment: line.isUser ? .trailing : .leading)
+
+            if !line.isUser {
+                Spacer(minLength: 72)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: line.isUser ? .trailing : .leading)
+    }
+
+    private var userBubbleColor: Color {
+        Color(nsColor: .controlAccentColor).opacity(0.22)
+    }
+
+    private var computerBubbleColor: Color {
+        Color(nsColor: .controlBackgroundColor)
+    }
+}
+
+struct LiveCallNotesEditor: View {
+    @Binding var text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Your Notes")
+                    .font(.system(size: 18, weight: .bold))
+                Spacer()
+                Image(systemName: "square.and.pencil")
+                    .foregroundStyle(.secondary)
+            }
+
+            ZStack(alignment: .topLeading) {
+                PlainNotesTextView(text: $text, fontSize: 17, lineSpacing: 5)
+                    .padding(18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Type rough notes here during the call. The local LLM will combine these notes with the transcript after the call.")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .lineSpacing(4)
+                        .padding(18)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor).opacity(0.68))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(Color.black.opacity(0.07))
+            )
+        }
+        .frame(maxHeight: .infinity)
+    }
+}
+
+struct StatusBarView: View {
+    @EnvironmentObject private var store: MeetingStore
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch store.status {
+            case .recording:
+                Image(systemName: "record.circle.fill").foregroundStyle(.red)
+            case .transcribing, .summarizing:
+                ProgressView().controlSize(.small)
+            case .failed:
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            case .idle:
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            }
+
+            Text(store.status.label)
+                .lineLimit(1)
+                .truncationMode(.middle)
+
+            Spacer()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+}
+
+struct EmptyDocumentView: View {
+    @EnvironmentObject private var store: MeetingStore
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "waveform.and.mic")
+                .font(.system(size: 42))
+                .foregroundStyle(.secondary)
+            Text("No recording selected")
+                .font(.title2)
+            Button {
+                store.startRecording()
+            } label: {
+                Label("New recording", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct TranscriptLine: Identifiable {
+    let id = UUID()
+    let timestamp: String
+    let speaker: String
+    let text: String
+
+    static func makeLines(from transcript: String) -> [TranscriptLine] {
+        let rawLines = transcript
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let lines = rawLines.enumerated().map { index, line in
+            TranscriptLine(
+                timestamp: timestamp(for: index),
+                speaker: "Speaker",
+                text: line
+            )
+        }
+
+        if lines.isEmpty {
+            return [
+                TranscriptLine(timestamp: "00:00", speaker: "Transcript", text: "No transcript yet.")
+            ]
+        }
+
+        return lines
+    }
+
+    private static func timestamp(for index: Int) -> String {
+        let seconds = index * 15
+        return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+enum MarkdownSections {
+    static func summary(from notes: String) -> String? {
+        let bullets = bullets(afterHeading: "Summary", in: notes)
+        if !bullets.isEmpty {
+            return bullets.joined(separator: "\n")
+        }
+
+        return firstParagraph(in: notes)
+    }
+
+    static func bullets(afterHeading heading: String, in markdown: String) -> [String] {
+        let lines = markdown
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+
+        guard let headingIndex = lines.firstIndex(where: { normalizedHeading($0) == heading.lowercased() }) else {
+            return []
+        }
+
+        var items: [String] = []
+        for line in lines.dropFirst(headingIndex + 1) {
+            if line.hasPrefix("#") { break }
+            if line.hasPrefix("- ") {
+                let item = String(line.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !item.isEmpty && item.lowercased() != "none captured." {
+                    items.append(item)
+                }
+            }
+        }
+        return items
+    }
+
+    private static func firstParagraph(in markdown: String) -> String? {
+        let cleaned = markdown
+            .split(whereSeparator: \.isNewline)
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            .prefix(2)
+            .joined(separator: "\n")
+
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private static func normalizedHeading(_ line: String) -> String {
+        line
+            .trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+            .lowercased()
+    }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject private var store: MeetingStore
+
+    var body: some View {
+        Form {
+            Section("MLX") {
+                TextField("Python executable", text: Binding(
+                    get: { store.settings.pythonExecutable },
+                    set: {
+                        store.settings.pythonExecutable = $0
+                        store.persistSettings()
+                    }
+                ))
+
+                TextField("Whisper model", text: Binding(
+                    get: { store.settings.whisperModel },
+                    set: {
+                        store.settings.whisperModel = $0
+                        store.persistSettings()
+                    }
+                ))
+
+                TextField("LLM model", text: Binding(
+                    get: { store.settings.llmModel },
+                    set: {
+                        store.settings.llmModel = $0
+                        store.persistSettings()
+                    }
+                ))
+
+                TextField("Language", text: Binding(
+                    get: { store.settings.language },
+                    set: {
+                        store.settings.language = $0.isEmpty ? "auto" : $0
+                        store.persistSettings()
+                    }
+                ))
+
+                Stepper(
+                    "Summary token limit: \(store.settings.summaryTokenLimit)",
+                    value: Binding(
+                        get: { store.settings.summaryTokenLimit },
+                        set: {
+                            store.settings.summaryTokenLimit = $0
+                            store.persistSettings()
+                        }
+                    ),
+                    in: 200...3000,
+                    step: 100
+                )
+            }
+
+            Section("Recording") {
+                Toggle("Keep audio recordings", isOn: Binding(
+                    get: { store.settings.keepAudioRecordings },
+                    set: {
+                        store.settings.keepAudioRecordings = $0
+                        store.persistSettings()
+                    }
+                ))
+
+                Text("When off, Glyph uses temporary audio for transcription and deletes it after processing. Transcripts, notes, and summaries are still saved.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(24)
+    }
+}

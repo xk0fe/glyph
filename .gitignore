@@ -1,0 +1,63 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Xcode / Derived Data
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+
+# App bundles and local build artifacts
+build/
+*.app/
+*.dSYM/
+*.xcarchive/
+
+# Python / MLX local environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+tmp/
+temp/
+
+# Audio/transcription scratch files
+*.caf
+*.wav
+*.m4a
+*.mp3
+LiveChunks-*/
+
+# Hugging Face / model caches if created in repo
+.cache/
+huggingface/
+models/
+
+# Local user data exports
+sessions.json
+settings.json

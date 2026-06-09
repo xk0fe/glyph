@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>Glyph</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.local.glyph</string>
+	<key>CFBundleName</key>
+	<string>Glyph</string>
+	<key>CFBundleDisplayName</key>
+	<string>Glyph</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.2</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Glyph records meeting audio so it can transcribe and summarize it locally.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Glyph records audio playing on this Mac so meeting transcripts include remote participants and shared media.</string>
+</dict>
+</plist>
